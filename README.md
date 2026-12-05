@@ -12,13 +12,13 @@ A landscape mobile tower-defense / tower-offense game. Each stage puts two mirro
 - **During Execution** you can still **reinforce** (summon grunts until 0:10 is left; they join the back of the line) and **upgrade existing towers** (no building or selling), using only the coins you held when Execution began.
 - Grunts spawn one at a time in the order bought. Grunts still alive when Execution ends **freeze** (HP and status effects kept) and resume next round.
 - Summoning pays back 25% of a grunt's price when it marches out; summoning nothing all round (Preparation or Execution) hands the enemy a big bounty.
-- 3 towers (Archer, Catapult, Mage), 6 grunts (Knight, Rogue, Cavalry, Gargoyle, Bats, Dragon), 2 of 3 modifiers per tower, grunt HP/Skill/Count upgrades.
+- 5 towers (Archer, Catapult, Mage, Ballista, War Bell), 9 grunts (Knight, Rogue, Cavalry, Gargoyle, Bats, Dragon, Battering Ram, War Priest, Sapper), 2 of 3 modifiers per tower, grunt HP/Skill/Count upgrades. Enemy commanders use the Ballista, War Bell, Ram, Priest and Sapper from chapter 2.
 - **5 chapters × 10 stages** (The Borderlands, Frozen North, Ashen Frontier, Shadow Wilds, Dragon Realm), each stage with its own map and named enemy commander. Win a stage to open the next; win a chapter's stage 10 to open the next chapter.
 - Enemies use exactly the same units and stats as you, and each stage's enemy arsenal is fixed. Commanders get smarter as the campaign goes on: their thinking level rises and tactics unlock (finishing blows, Reinforcements, army upgrades, mid-wave tower upgrades, modifier focus). Enemy coins are hidden; only castle HP is shown.
 
 ## Progression
 - **Gold Ingots** are earned from battles (more on harder stages, ×2 on a first clear) and spent in the **Armory** on permanent unlocks.
-- Starter kit: Archer, Catapult, Knight, Rogue, Bats. Everything else (Mage Tower, Cavalry, Gargoyle, Dragon, each tower modifier, each grunt skill) is unlocked with ingots.
+- Starter kit: Archer, Catapult, Knight, Rogue, Bats. Everything else (Mage Tower, Ballista, War Bell, Cavalry, Gargoyle, Dragon, Battering Ram, War Priest, Sapper, each tower modifier, each grunt skill) is unlocked with ingots.
 - Progress is saved on the device.
 
 ## Project layout
