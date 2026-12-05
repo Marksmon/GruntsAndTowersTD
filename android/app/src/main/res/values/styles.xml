@@ -1,0 +1,9 @@
+<resources>
+    <color name="splash_bg">#FF0D0A07</color>
+    <color name="icon_bg">#FF2C2219</color>
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@color/splash_bg</item>
+        <item name="android:statusBarColor">@color/splash_bg</item>
+        <item name="android:navigationBarColor">@color/splash_bg</item>
+    </style>
+</resources>

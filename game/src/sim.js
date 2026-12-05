@@ -1,0 +1,713 @@
+// ===================== GRUNTS & TOWERS TD — BATTLE SIM CORE =====================
+// Pure game logic (no rendering). All map coordinates are in a 600 x 620 design space.
+const DW = 600, DH = 620;
+
+// ---------------------------------------------------------------- BALANCE TABLE
+const BAL = {
+  baseHp: 40,            // player's castle (and the enemy's unless the stage sets enemyHp)
+  prepTime: 30,          // seconds per Preparation phase
+  execTime: 60,          // seconds per Execution phase (leftover grunts freeze & carry over)
+  minSpawnGap: 0.35,     // big hoarded waves still march in a column
+  spawnGap: 0.7,         // seconds between single-file summons (shrinks when the line is long, min 0.15s)
+  income: r => Math.round(100 + 20 * (r - 1) + 2 * (r - 1) ** 2),   // coins given to BOTH sides each round
+  fervor: r => 1 + 0.2 * Math.max(0, r - 4) + 0.5 * Math.max(0, r - 30),   // War Fervor: +20% grunt HP/round from round 5; sudden death +50%/round after 30
+  speedMult: 0.75,      // global grunt movement speed multiplier (all troops)
+  summonBounty: 0.25,   // share of a summon's price paid back to its owner when it marches onto the field
+  idlePenalty: r => Math.round(0.6 * BAL.income(r)),   // paid to the OPPONENT if a side summons nothing in a round
+  sellRefund: 0.6,
+  maxModsPerTower: 2,
+  maxRounds: 40,
+
+  towers: {
+    archer:   { name: 'Archer Tower', short: 'Archer',   cost: 50, dmg: 9,  rate: 0.6,  range: 150, air: true,  ground: true, splash: 0,  bounce: 0, upMult: 1.0,
+                mods: ['multi', 'poison', 'slow'], desc: 'Fast single shots. Hits air & ground.' },
+    catapult: { name: 'Catapult',     short: 'Catapult', cost: 75, dmg: 34, rate: 2.0,  range: 190, air: false, ground: true, splash: 60, bounce: 0, upMult: 1.2,
+                armorBonus: 1.5, mods: ['area', 'stun', 'poison'],
+                desc: 'Siege engine: heavy splash, +50% vs armored (Knight, Cavalry, landed Dragon) and pierces their armor. Ground only.' },
+    mage:     { name: 'Mage Tower',   short: 'Mage',     cost: 80, dmg: 15, rate: 1.25, range: 150, air: true,  ground: true, splash: 0,  bounce: 2, upMult: 1.3,
+                mods: ['bounce', 'slow', 'stun'], desc: 'Arcane bolt bounces to 2 more foes. Air & ground.' },
+  },
+  towerUp: { maxLv: 5, cost: [30, 50, 75, 105, 140], dmgPer: 0.30, spdPer: 0.15 },  // cost x tower upMult
+  modCost: [45, 80, 120],                                                             // x tower upMult
+  mods: {
+    poison: { name: 'Poison',    dps: [5, 10, 16], dur: 3,  info: l => `${[5,10,16][l]} dmg/s for 3s` },
+    slow:   { name: 'Slow',      amt: [0.25, 0.35, 0.45], dur: 1.5, info: l => `-${[25,35,45][l]}% speed 1.5s` },
+    stun:   { name: 'Stun',      chance: [0.08, 0.14, 0.2], dur: 0.7, info: l => `${[8,14,20][l]}% chance, 0.7s` },
+    area:   { name: 'Area',      radius: [45, 60, 75], pct: [0.5, 0.6, 0.7], catBonus: [15, 30, 45],
+              info: (l, t) => t === 'catapult' ? `+${[15,30,45][l]} splash radius` : `${[50,60,70][l]}% splash, r${[45,60,75][l]}` },
+    bounce: { name: 'Bounce',    add: [1, 2, 3], info: l => `+${l + 1} bounce${l ? 's' : ''}` },
+    multi:  { name: 'Multishot', add: [1, 2, 3], info: l => `+${l + 1} target${l ? 's' : ''}` },
+  },
+
+  grunts: {
+    knight:   { name: 'Knight',   cost: 20,  hp: 190, armored: true,  spd: 58,  dmg: 1,  reward: 7,  fly: false, count: 1, upMult: 1.0,
+                desc: 'Slow but tanky.', sp: 'Shield Wall', spInfo: l => `-${[12,22,32][l]}% dmg taken` },
+    rogue:    { name: 'Rogue',    cost: 16,  hp: 55,   spd: 110, dmg: 1,  reward: 6,  fly: false, count: 1, upMult: 0.8,
+                desc: 'Fast, fragile. Dodges the first hit & turns invisible 2s.', sp: 'Shadowstep', spInfo: l => `invisible ${[3,4,5][l]}s` + (l === 2 ? ', 2 dodges' : '') },
+    cavalry:  { name: 'Cavalry',  cost: 45,  hp: 350, armored: true,  spd: 50,  dmg: 3,  reward: 15, fly: false, count: 1, upMult: 1.3,
+                desc: 'Tanky. Steals aggro of nearby towers.', sp: 'War Banner', spInfo: l => `taunt r${[165,190,215][l]}, -${[10,15,20][l]}% dmg` },
+    gargoyle: { name: 'Gargoyle', cost: 50,  hp: 175,  spd: 60,  dmg: 2,  reward: 14, fly: true,  count: 1, upMult: 1.2, weakTo: { mage: 1.5 },
+                desc: 'Flying and tanky. Takes 1.5x damage from Mage Towers.', sp: 'Stone Regen', spInfo: l => `regen ${[1.5,3,4.5][l]}% HP/s` },
+    bats:     { name: 'Bats',     cost: 30,  hp: 44,   spd: 105, dmg: 1,  reward: 3,  fly: true,  count: 3, upMult: 1.0,
+                desc: 'Fast, fragile flyers. 3 per summon.', sp: 'Erratic Flight', spInfo: l => `${[12,22,32][l]}% evade` },
+    dragon:   { name: 'Dragon',   cost: 300, hp: 650, armored: true, spd: 30,  dmg: 10, reward: 90, fly: true,  count: 1, upMult: 2.0, unlock: 5, roarRange: 140,
+                desc: 'Very tanky. Stuns a tower 3s every 8s. Lands at half HP.', sp: 'Tyrant Roar', spInfo: l => `stun ${[3.5,4,4.5][l]}s every ${[7,6,5][l]}s` },
+  },
+  gruntUp: {
+    hp: { maxLv: 5, cost: [50, 85, 130, 180, 240], per: 0.2 },
+    sp: { maxLv: 3, cost: [70, 120, 180] },
+    ct: { maxLv: 2, cost: [100, 200], extraCost: 0.6, batsExtraCost: 0.25 },  // each extra unit raises that summon's price
+  },
+};
+const TOW = BAL.towers, GRU = BAL.grunts;
+const TOWER_TYPES = Object.keys(TOW), GRUNT_TYPES = Object.keys(GRU), MOD_TYPES = Object.keys(BAL.mods);
+const TARGET_MODES = ['first', 'strong', 'weak', 'close'];
+
+// ---------------------------------------------------------------- ENEMY COMMANDERS (one strategy per stage)
+// off(r): share of coins for offense · units: preferred grunts (weights) · towers: preferred towers · upg: upgrade order
+const STRATS = {
+  balanced:   { name: 'Border Warden', desc: 'Balanced towers and a mixed army.', off: () => 0.5 },
+  swarm:      { name: 'Swarm Lord', desc: 'Floods the field with cheap Rogues, Bats and Knights and buys extra unit counts.', off: () => 0.5,
+                units: { rogue: 2.5, bats: 2.5, knight: 2 }, upg: ['hp', 'ct', 'sp'], towers: { archer: 2, mage: 1.5 } },
+  ironclad:   { name: 'Iron Marshal', desc: 'Armored Knights and Cavalry behind Catapults. Slow to react to flyers.', off: () => 0.5,
+                units: { knight: 3, cavalry: 3 }, upg: ['hp', 'sp'], towers: { catapult: 2.5, archer: 1 }, noAirSense: true },
+  skyborne:   { name: 'Sky Warden', desc: 'Sends Gargoyles and Bats over your walls; defends with Archers and Mages.', off: () => 0.55,
+                units: { gargoyle: 3, bats: 2.5 }, upg: ['hp', 'sp'], towers: { archer: 1.5, mage: 2 } },
+  dragonlord: { name: 'Dragon Lord', desc: 'Holds the line early, then saves up for Dragons from round 5.', off: r => r < 5 ? 0.35 : 0.6,
+                units: { knight: 1.5, dragon: 5 }, saveFor: 'dragon', upg: ['sp', 'hp'], towers: { mage: 2, archer: 1 } },
+  raider:     { name: 'Raider Chief', desc: 'Strikes hard and early with Rogues and Cavalry.', off: r => r <= 5 ? 0.75 : 0.5,
+                units: { rogue: 2.5, cavalry: 2.5 }, upg: ['sp', 'hp'], towers: { archer: 2, catapult: 1 } },
+  siege:      { name: 'Siege Master', desc: 'Builds a fortress and hoards coins, then launches a massive siege every 3rd round.', off: r => r % 3 === 0 ? 0.9 : 0.25,
+                pulse: r => r % 3 === 0, units: { knight: 2, cavalry: 2, gargoyle: 1.5, dragon: 1.5 }, upg: ['hp', 'ct'], towers: { catapult: 1.5, mage: 1.5, archer: 1 } },
+  warlord:    { name: 'Warlord', desc: 'Alternates armored ground waves and flying waves every round.', off: () => 0.55,
+                units: r => r % 2 ? { knight: 2, cavalry: 3 } : { gargoyle: 3, bats: 2 }, upg: ['hp', 'sp'], towers: { archer: 1.5, mage: 1.5, catapult: 1 } },
+  strategist: { name: 'Grand Strategist', desc: 'Scouts your defense and sends whatever counters it.', off: () => 0.55, adaptive: true },
+  emperor:    { name: 'Dragon Emperor', desc: 'Counters your defense and crowns every push with Dragons.', off: r => r < 5 ? 0.45 : 0.6,
+                adaptive: true, units: { dragon: 2.5 }, upg: ['hp', 'sp', 'ct'] },
+};
+
+// ---------------------------------------------------------------- STAGES (player map; enemy map is mirrored)
+// Enemy grunts and towers use exactly the same stats as the player's. Difficulty comes from the commander's strategy (strat),
+// the enemy castle HP (enemyHp) and how well the commander thinks (ai: 0-1 — coin use, tower placement, upgrades, counters),
+// calibrated by AI-vs-AI runs so an average player's win rate falls from ~85% (stage 1) to ~30% (stage 10).
+const STAGES = [
+  { name: 'Greenvale Crossing', theme: 0, strat: 'swarm', ai: 1.0, enemyHp: 25,
+    paths: [[[560, 80], [110, 80], [110, 240], [490, 240], [490, 400], [110, 400], [110, 555], [55, 555]]],
+    slots: [[180, 160], [310, 160], [440, 160], [180, 320], [310, 320], [440, 320], [230, 480], [380, 480], [560, 320], [40, 240]] },
+  { name: 'Twin Fords', theme: 1, strat: 'balanced', ai: 0.3, enemyHp: 30,
+    paths: [[[560, 70], [200, 70], [200, 200], [440, 200], [440, 310], [55, 310]],
+            [[560, 550], [200, 550], [200, 420], [440, 420], [440, 310], [55, 310]]],
+    slots: [[300, 135], [110, 135], [320, 255], [180, 255], [320, 365], [180, 365], [300, 485], [110, 485], [530, 310], [540, 200], [540, 420]] },
+  { name: 'Mirkwood Spiral', theme: 1, strat: 'ironclad', ai: 0.5, enemyHp: 20, nSlots: 12,
+    paths: [[[560, 75], [80, 75], [80, 555], [480, 555], [480, 220], [230, 220], [230, 390], [330, 390]]] },
+  { name: "Serpent's Coil", theme: 0, strat: 'strategist', ai: 0.3, enemyHp: 40, nSlots: 12,
+    paths: [[[545, 75], [545, 560], [400, 560], [400, 75], [255, 75], [255, 560], [110, 560], [110, 330]]] },
+  { name: "Dragon's Pass", theme: 2, strat: 'dragonlord', ai: 0.25, enemyHp: 45,
+    paths: [[[560, 60], [450, 60], [450, 130], [100, 130], [100, 300], [480, 300], [480, 470], [220, 470], [220, 570], [55, 570]],
+            [[560, 200], [450, 200], [450, 130], [100, 130], [100, 300], [480, 300], [480, 470], [220, 470], [220, 570], [55, 570]]],
+    slots: [[300, 74], [250, 215], [400, 215], [170, 215], [300, 385], [160, 385], [420, 385], [560, 385], [320, 540], [130, 510], [560, 130], [30, 215], [230, 390]] },
+  { name: 'Stone Bridges', theme: 0, strat: 'raider', ai: 0.4, enemyHp: 50, nSlots: 12,
+    paths: [[[560, 70], [250, 70], [250, 160], [470, 160], [470, 250], [150, 250], [150, 310], [55, 310]],
+            [[560, 550], [250, 550], [250, 460], [470, 460], [470, 370], [150, 370], [150, 310], [55, 310]]] },
+  { name: 'Frostmere', theme: 3, strat: 'warlord', ai: 0.45, enemyHp: 55, nSlots: 13,
+    paths: [[[560, 75], [400, 75], [400, 310], [260, 310], [260, 130], [110, 130], [110, 480], [55, 480]],
+            [[560, 310], [400, 310], [260, 310], [260, 130], [110, 130], [110, 480], [55, 480]],
+            [[560, 550], [400, 550], [400, 310], [260, 310], [260, 130], [110, 130], [110, 480], [55, 480]]] },
+  { name: 'Ashen Wastes', theme: 2, strat: 'siege', ai: 0.42, enemyHp: 60, nSlots: 13,
+    paths: [[[560, 70], [120, 70], [120, 190], [480, 190], [480, 310], [55, 310]],
+            [[560, 555], [120, 555], [120, 430], [480, 430], [480, 310], [55, 310]]] },
+  { name: "King's Road", theme: 0, strat: 'skyborne', ai: 0.5, enemyHp: 65, nSlots: 14,
+    paths: [[[560, 300], [420, 300], [420, 90], [180, 90], [180, 300], [300, 300], [300, 540], [55, 540]]] },
+  { name: "Dragon's Throne", theme: 4, strat: 'emperor', ai: 0.2, enemyHp: 70, nSlots: 14,
+    paths: [[[560, 75], [330, 75], [330, 185], [100, 185], [100, 420], [480, 420], [480, 560], [55, 560]],
+            [[560, 185], [330, 185], [100, 185], [100, 420], [480, 420], [480, 560], [55, 560]],
+            [[560, 300], [330, 300], [330, 185], [100, 185], [100, 420], [480, 420], [480, 560], [55, 560]]] },
+];
+
+// ---------------------------------------------------------------- META PROGRESSION (Armory, Gold Ingots)
+// Coins exist only inside a battle. Gold Ingots are earned from battles and spent in the Armory between battles.
+const META = {
+  startIngots: 25,
+  starter: ['tower.archer', 'tower.catapult', 'grunt.knight', 'grunt.rogue', 'grunt.bats'],
+  // id: 'tower.X' | 'grunt.X' | 'mod.<tower>.<mod>' | 'skill.<grunt>'; req = item that must be owned first
+  shop: [
+    { id: 'tower.mage', cost: 60 },
+    { id: 'grunt.cavalry', cost: 50 }, { id: 'grunt.gargoyle', cost: 60 }, { id: 'grunt.dragon', cost: 150 },
+    { id: 'mod.archer.poison', cost: 25 }, { id: 'mod.archer.slow', cost: 25 }, { id: 'mod.archer.multi', cost: 35 },
+    { id: 'mod.catapult.area', cost: 25 }, { id: 'mod.catapult.poison', cost: 30 }, { id: 'mod.catapult.stun', cost: 40 },
+    { id: 'mod.mage.bounce', cost: 35, req: 'tower.mage' }, { id: 'mod.mage.slow', cost: 30, req: 'tower.mage' }, { id: 'mod.mage.stun', cost: 40, req: 'tower.mage' },
+    { id: 'skill.knight', cost: 30 }, { id: 'skill.rogue', cost: 30 }, { id: 'skill.bats', cost: 30 },
+    { id: 'skill.cavalry', cost: 40, req: 'grunt.cavalry' }, { id: 'skill.gargoyle', cost: 40, req: 'grunt.gargoyle' }, { id: 'skill.dragon', cost: 60, req: 'grunt.dragon' },
+  ],
+  winReward: st => 15 + 5 * (st + 1),      // Gold Ingots for a win (stage index 0-9 → 20..65)
+  firstClearMult: 2,                        // first win on a stage pays double
+  lossReward: st => 4 + st,                 // consolation for a loss
+  // what each stage's enemy commander may use (cumulative), roughly the pace a player unlocks things
+  enemyUnlocks: [
+    [],
+    ['mod.archer.poison', 'mod.archer.slow', 'mod.catapult.area', 'skill.knight'],
+    ['tower.mage', 'grunt.cavalry', 'mod.mage.bounce', 'skill.rogue', 'skill.bats'],
+    ['mod.archer.multi', 'mod.catapult.stun', 'mod.mage.slow', 'skill.cavalry'],
+    ['grunt.gargoyle', 'grunt.dragon', 'mod.catapult.poison', 'mod.mage.stun', 'skill.gargoyle', 'skill.dragon'],
+  ],
+};
+const ALL_ITEMS = META.starter.concat(META.shop.map(x => x.id));
+function makeArsenal(ids) {
+  const A = { towers: new Set(), grunts: new Set(), mods: new Set(), skills: new Set() };
+  for (const id of ids) {
+    const p = id.split('.');
+    if (p[0] === 'tower') A.towers.add(p[1]); else if (p[0] === 'grunt') A.grunts.add(p[1]);
+    else if (p[0] === 'mod') A.mods.add(p[1] + '.' + p[2]); else if (p[0] === 'skill') A.skills.add(p[1]);
+  }
+  return A;
+}
+const enemyArsenal = stageIdx => makeArsenal(META.starter.concat(...META.enemyUnlocks.slice(0, stageIdx + 1), stageIdx >= META.enemyUnlocks.length ? ALL_ITEMS : []));
+
+// ---------------------------------------------------------------- helpers
+function makeRng(seed) { let s = (seed >>> 0) || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+function distToSeg(p, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy;
+  const t = L ? clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / L, 0, 1) : 0;
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+function buildMap(st, mirror) {
+  const P = ([x, y]) => ({ x: mirror ? DW - x : x, y });
+  const lanes = st.paths.map(raw => {
+    const pts = raw.map(P), seg = []; let len = 0;
+    for (let i = 1; i < pts.length; i++) { const d = dist(pts[i - 1], pts[i]); seg.push(d); len += d; }
+    return { pts, seg, len };
+  });
+  const base = lanes[0].pts[lanes[0].pts.length - 1];
+  const fly = lanes;   // flyers follow the same path as ground units
+  const slots = st.slots.map(P);
+  // how much path each slot covers (used by AI to pick good slots)
+  const lenNear = (L, s, r) => { let c = 0;
+    for (let i = 1; i < L.pts.length; i++) {
+      const a = L.pts[i - 1], b = L.pts[i], n = Math.ceil(L.seg[i - 1] / 10);
+      for (let k = 0; k < n; k++) { const t = k / n; if (Math.hypot(a.x + (b.x - a.x) * t - s.x, a.y + (b.y - a.y) * t - s.y) < r) c += 10; }
+    } return c; };
+  const gCover = slots.map(s => lanes.reduce((a, L) => a + lenNear(L, s, 150), 0));
+  const aCover = slots.map(s => fly.reduce((a, L) => a + lenNear(L, s, 145), 0));
+  const cover = slots.map((_, i) => gCover[i] + aCover[i] * 1.5);
+  return { lanes, fly, base, slots, cover, gCover, aCover, mirror };
+}
+
+function lanePos(lane, d) {
+  let rem = d;
+  for (let i = 0; i < lane.seg.length; i++) {
+    if (rem <= lane.seg[i]) { const a = lane.pts[i], b = lane.pts[i + 1], t = lane.seg[i] ? rem / lane.seg[i] : 0; return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, dx: b.x - a.x }; }
+    rem -= lane.seg[i];
+  }
+  const e = lane.pts[lane.pts.length - 1]; return { x: e.x, y: e.y, dx: 0 };
+}
+
+const spawnGap = n => clamp(BAL.spawnGap * 20 / (n + 20), BAL.minSpawnGap, BAL.spawnGap) / BAL.speedMult;   // keep spacing on the path constant
+// automatic tower-slot placement for stages without hand-placed slots:
+// off the path (54-110 units), clear of castle and summon circles, spread apart, most path coverage first
+function autoSlots(st, n) {
+  const P = ([x, y]) => ({ x, y }), segs = [];
+  for (const p of st.paths) for (let i = 1; i < p.length; i++) segs.push([P(p[i - 1]), P(p[i])]);
+  const base = P(st.paths[0][st.paths[0].length - 1]), circles = st.paths.map(p => P(p[0])), cands = [];
+  for (let x = 35; x <= 565; x += 10) for (let y = 75; y <= 595; y += 10) {
+    const p = { x, y }; let md = 1e9;
+    for (const [a, b] of segs) md = Math.min(md, distToSeg(p, a, b));
+    if (md < 54 || md > 110 || dist(p, base) < 90 || circles.some(c => dist(p, c) < 60)) continue;
+    let cov = 0;
+    for (const [a, b] of segs) { const k = Math.ceil(dist(a, b) / 15); for (let i = 0; i < k; i++) { const t = i / k; if (Math.hypot(a.x + (b.x - a.x) * t - x, a.y + (b.y - a.y) * t - y) < 150) cov++; } }
+    cands.push({ x, y, cov });
+  }
+  cands.sort((a, b) => b.cov - a.cov || a.y - b.y || a.x - b.x);
+  const out = [];
+  for (const c of cands) { if (out.length >= n) break; if (!out.some(o => dist(o, c) < 82)) out.push(c); }
+  return out.map(c => [c.x, c.y]);
+}
+for (const st of STAGES) if (!st.slots) st.slots = autoSlots(st, st.nSlots || 12);
+
+// ---------------------------------------------------------------- cost / stat queries (used by UI & AI)
+const towerUpCost = (tw, kind) => { const lv = tw[kind]; return lv >= BAL.towerUp.maxLv ? null : Math.round(BAL.towerUp.cost[lv] * TOW[tw.type].upMult); };
+const modCount = tw => MOD_TYPES.filter(m => tw.mods[m] > 0).length;
+const modAllowed = (tw, m) => TOW[tw.type].mods.includes(m);
+function modCost(tw, m, S) {
+  if (!modAllowed(tw, m) || (S && !S.ars.mods.has(tw.type + '.' + m))) return null;
+  const lv = tw.mods[m];
+  if (lv >= 3) return null;
+  if (lv === 0 && modCount(tw) >= BAL.maxModsPerTower) return null;
+  return Math.round(BAL.modCost[lv] * TOW[tw.type].upMult);
+}
+function gruntUpCost(side, type, kind) {
+  if (kind === 'sp' && !side.ars.skills.has(type)) return null;
+  const lv = side.up[type][kind], U = BAL.gruntUp[kind];
+  const max = (kind === 'ct' && type === 'dragon') ? 1 : U.maxLv;
+  if (lv >= max) return null;
+  return Math.round(U.cost[lv] * GRU[type].upMult);
+}
+function towerStats(tw) {
+  const d = TOW[tw.type], m = tw.mods;
+  return {
+    dmg: d.dmg * (1 + BAL.towerUp.dmgPer * tw.dmg),
+    rate: d.rate / (1 + BAL.towerUp.spdPer * tw.spd),
+    range: d.range,
+    splash: d.splash ? d.splash + (m.area ? BAL.mods.area.catBonus[m.area - 1] : 0) : 0,
+    bounce: d.bounce + (m.bounce ? BAL.mods.bounce.add[m.bounce - 1] : 0),
+    shots: 1 + (m.multi ? BAL.mods.multi.add[m.multi - 1] : 0),
+  };
+}
+function gruntStats(side, type) {
+  const g = GRU[type], u = side.up[type], sp = u.sp;
+  const s = { hp: Math.round(g.hp * (1 + BAL.gruntUp.hp.per * u.hp) * BAL.fervor(side.round || 1)), spd: Math.round(g.spd * BAL.speedMult), dmg: g.dmg, count: g.count + u.ct, fly: g.fly,
+              dr: 0, regen: 0, evasion: 0, stealth: 0, dodges: 0, taunt: 0, roarEvery: 0, roarDur: 0 };
+  if (type === 'knight') s.dr = sp ? [0.12, 0.22, 0.32][sp - 1] : 0;
+  if (type === 'rogue') { s.stealth = sp ? [3, 4, 5][sp - 1] : 2; s.dodges = sp >= 3 ? 2 : 1; }
+  if (type === 'cavalry') { s.taunt = sp ? [165, 190, 215][sp - 1] : 140; s.dr = sp ? [0.1, 0.15, 0.2][sp - 1] : 0; }
+  if (type === 'gargoyle') s.regen = sp ? [0.015, 0.03, 0.045][sp - 1] : 0;
+  if (type === 'bats') s.evasion = sp ? [0.12, 0.22, 0.32][sp - 1] : 0;
+  if (type === 'dragon') { s.roarEvery = sp ? [7, 6, 5][sp - 1] : 8; s.roarDur = sp ? [3.5, 4, 4.5][sp - 1] : 3; }
+  return s;
+}
+const summonCost = (side, type) => Math.round(GRU[type].cost * (1 + side.up[type].ct * (type === 'bats' ? BAL.gruntUp.ct.batsExtraCost : BAL.gruntUp.ct.extraCost)));
+const towerValue = side => side.towers.reduce((a, t) => a + (t ? t.invested : 0), 0);
+const gruntLocked = (B, type, s) => (GRU[type].unlock && B.round < GRU[type].unlock) || (s != null && !B.sides[s].ars.grunts.has(type));
+
+// ---------------------------------------------------------------- battle setup
+function newSide(id, st, ars) {
+  return { id, ars: ars || makeArsenal(ALL_ITEMS), coins: 0, hp: BAL.baseHp, maxHp: BAL.baseHp, towers: st.slots.map(() => null),
+           up: Object.fromEntries(GRUNT_TYPES.map(k => [k, { hp: 0, sp: 0, ct: 0 }])),
+           line: [],        // single-file spawn line (unit entries) waiting to be summoned
+           bought: [],      // types bought this prep (refundable)
+           lastArmy: [], kills: 0, leakLast: 0, leakNow: 0, income: 0 };
+}
+
+function newBattle(stageIdx, opts = {}) {
+  const st = STAGES[stageIdx];
+  const B = {
+    stageIdx, st, round: 0, phase: 'prep', timer: 0, t: 0,
+    maps: [buildMap(st, false), buildMap(st, true)],
+    sides: [newSide(0, st, opts.arsenal && opts.arsenal[0]), newSide(1, st, opts.arsenal && opts.arsenal[1])],
+    grunts: [], projs: [], fx: [], spawnT: [0, 0], laneRR: [0, 0],
+    rng: makeRng(opts.seed || ((Math.random() * 1e9) | 0)),
+    ai: opts.ai || { 1: { skill: st.ai, strat: st.strat, spend: st.spend } }, winner: null, nextId: 1, events: [],
+  };
+  if (!opts.evenHp && st.enemyHp) B.sides[1].hp = B.sides[1].maxHp = st.enemyHp;   // tougher enemy castles on harder stages
+  startPrep(B);
+  return B;
+}
+
+function startPrep(B) {
+  B.round++;
+  if (B.round > BAL.maxRounds) { const [a, b] = B.sides; endBattle(B, a.hp === b.hp ? -1 : a.hp > b.hp ? 0 : 1); return; }
+  B.phase = 'prep'; B.timer = BAL.prepTime;
+  const inc = BAL.income(B.round);
+  for (const s of B.sides) { s.round = B.round; s.coins += inc; s.income = inc; s.bought = []; s.leakLast = s.leakNow; s.leakNow = 0; }
+  B.events.push({ type: 'prep', round: B.round });
+  // every AI plans from the same snapshot of the opponent's towers (no peeking at this round's builds)
+  B.towerSnap = B.sides.map(S => S.towers.map(t => t ? { type: t.type, invested: t.invested, mods: { ...t.mods } } : null));
+  for (const k in B.ai) aiPlan(B, +k);
+}
+
+function startExec(B) {
+  if (B.phase !== 'prep') return;
+  B.phase = 'exec'; B.timer = BAL.execTime;
+  for (let i = 0; i < 2; i++) {
+    const S = B.sides[i];
+    if (!S.bought.length) {          // idle army: the enemy is paid a big bounty
+      const bonus = BAL.idlePenalty(B.round), O = B.sides[1 - i];
+      O.coins += bonus; O.idleBonus = (O.idleBonus || 0) + bonus;
+      B.events.push({ type: 'idle', side: i, bonus });
+    }
+  }
+  for (const s of B.sides) { s.lastArmy = s.bought.slice(); s.bought = []; }
+  B.spawnT = [0, 0];
+  B.events.push({ type: 'exec', round: B.round });
+}
+
+function endBattle(B, winner) { B.phase = 'over'; B.winner = winner; B.events.push({ type: 'over', winner }); }
+
+// ---------------------------------------------------------------- player / AI actions (return true on success)
+function canPrep(B) { return B.phase === 'prep'; }
+function actBuild(B, s, slot, type) {
+  const S = B.sides[s], cost = TOW[type].cost;
+  if (!canPrep(B) || S.towers[slot] || S.coins < cost || !S.ars.towers.has(type)) return false;
+  const p = B.maps[s].slots[slot];
+  S.coins -= cost;
+  S.towers[slot] = { type, slot, x: p.x, y: p.y, dmg: 0, spd: 0, mods: Object.fromEntries(MOD_TYPES.map(m => [m, 0])),
+                     target: 'first', cd: 0.3, stun: 0, invested: cost, aim: 0, flash: 0 };
+  return true;
+}
+function actTowerUp(B, s, slot, kind) {
+  const S = B.sides[s], tw = S.towers[slot]; if (!canPrep(B) || !tw) return false;
+  const c = towerUpCost(tw, kind); if (c == null || S.coins < c) return false;
+  S.coins -= c; tw[kind]++; tw.invested += c; return true;
+}
+function actMod(B, s, slot, m) {
+  const S = B.sides[s], tw = S.towers[slot]; if (!canPrep(B) || !tw) return false;
+  const c = modCost(tw, m, S); if (c == null || S.coins < c) return false;
+  S.coins -= c; tw.mods[m]++; tw.invested += c; return true;
+}
+function actTarget(B, s, slot, mode) { const tw = B.sides[s].towers[slot]; if (!tw) return false; tw.target = mode; return true; }
+function actSell(B, s, slot) {
+  const S = B.sides[s], tw = S.towers[slot]; if (!canPrep(B) || !tw) return false;
+  S.coins += Math.floor(tw.invested * BAL.sellRefund); S.towers[slot] = null; return true;
+}
+function actSummon(B, s, type) {
+  const S = B.sides[s], cost = summonCost(S, type);
+  if (!canPrep(B) || gruntLocked(B, type, s) || S.coins < cost) return false;
+  S.coins -= cost;
+  const n = gruntStats(S, type).count, order = B.nextId++;
+  for (let i = 0; i < n; i++) S.line.push({ type, order, fresh: true, cost, bounty: i === 0 ? Math.round(cost * BAL.summonBounty) : 0 });
+  S.bought.push(type);
+  return true;
+}
+// cancel the most recent purchase of a type made this prep (full refund)
+function actUnsummon(B, s, order) {
+  const S = B.sides[s]; if (!canPrep(B)) return false;
+  const units = S.line.filter(u => u.order === order && u.fresh); if (!units.length) return false;
+  S.line = S.line.filter(u => u.order !== order);
+  S.coins += units[0].cost;
+  const i = S.bought.lastIndexOf(units[0].type); if (i >= 0) S.bought.splice(i, 1);
+  return true;
+}
+function actGruntUp(B, s, type, kind) {
+  const S = B.sides[s]; if (!canPrep(B)) return false;
+  const c = gruntUpCost(S, type, kind); if (c == null || S.coins < c) return false;
+  S.coins -= c; S.up[type][kind]++; return true;
+}
+
+// ---------------------------------------------------------------- simulation step
+function step(B, dt) {
+  if (B.phase === 'over') return;
+  B.t += dt;
+  ageFx(B, dt);
+  if (B.phase === 'prep') { B.timer -= dt; if (B.timer <= 0) startExec(B); return; }
+
+  // ---- EXECUTION ----
+  B.timer -= dt;
+  for (let s = 0; s < 2; s++) spawnTick(B, s, dt);
+  for (const g of B.grunts) if (g.alive) gruntTick(B, g, dt);
+  if (B.phase === 'over') return;
+  for (let s = 0; s < 2; s++) for (const tw of B.sides[s].towers) if (tw) towerTick(B, s, tw, dt);
+  projTick(B, dt);
+  B.grunts = B.grunts.filter(g => g.alive);
+
+  const fieldClear = !B.grunts.length && !B.projs.length && !B.sides[0].line.length && !B.sides[1].line.length;
+  if (fieldClear || B.timer <= 0) {
+    // freeze: grunts (with HP, statuses) and unspawned line simply persist untouched into next round
+    B.projs = [];
+    for (const s of B.sides) for (const u of s.line) u.fresh = false;
+    B.events.push({ type: 'execEnd', frozen: B.grunts.length + B.sides[0].line.length + B.sides[1].line.length });
+    startPrep(B);
+  }
+}
+
+function spawnTick(B, s, dt) {
+  const S = B.sides[s];
+  B.spawnT[s] -= dt;
+  if (B.spawnT[s] > 0 || !S.line.length) return;
+  const u = S.line.shift();
+  const map = B.maps[1 - s], st = gruntStats(S, u.type), lane = B.laneRR[s]++ % map.lanes.length;
+  if (u.bounty) { S.coins += u.bounty; S.bountyEarned = (S.bountyEarned || 0) + u.bounty; }
+  const g = {
+    id: B.nextId++, type: u.type, owner: s, map: 1 - s, lane, fly: st.fly, straight: false, d: 0, x: 0, y: 0, face: -1,
+    hp: st.hp, max: st.hp, spd: st.spd, dmg: st.dmg, reward: GRU[u.type].reward, alive: true, prog: 0,
+    slowT: 0, slowAmt: 0, stunT: 0, poisonT: 0, poisonDps: 0, stealthT: 0, stealthDur: st.stealth, dodges: st.dodges,
+    dr: st.dr, regen: st.regen, evasion: st.evasion, taunt: st.taunt, roarEvery: st.roarEvery, roarDur: st.roarDur,
+    roarT: st.roarEvery ? 2.5 : 0, hitFlash: 0, wob: B.rng() * 6.28,
+  };
+  placeGrunt(B, g);
+  B.grunts.push(g);
+  B.spawnT[s] = spawnGap(S.line.length);
+  B.fx.push({ kind: 'spawn', map: g.map, x: g.x, y: g.y, t: 0, life: 0.5 });
+  if (u.bounty) B.fx.push({ kind: 'coin', map: g.map, owner: s, x: g.x, y: g.y - 24, text: '+' + u.bounty, t: 0, life: 1 });
+}
+
+function gruntLane(B, g) { const m = B.maps[g.map]; return g.straight ? m.fly[g.lane] : m.lanes[g.lane]; }
+function placeGrunt(B, g) {
+  const L = gruntLane(B, g), p = lanePos(L, g.d);
+  g.x = p.x; g.y = p.y; if (p.dx) g.face = Math.sign(p.dx); g.prog = g.d / L.len;
+}
+
+function gruntTick(B, g, dt) {
+  g.hitFlash = Math.max(0, g.hitFlash - dt);
+  if (g.stealthT > 0) g.stealthT -= dt;
+  if (g.poisonT > 0) { g.poisonT -= dt; damage(B, g, g.poisonDps * dt, g.map, true); if (!g.alive) return; }
+  if (g.regen && g.hp < g.max) g.hp = Math.min(g.max, g.hp + g.max * g.regen * dt);
+  if (g.slowT > 0) g.slowT -= dt;
+  if (g.type === 'dragon') {
+    if (g.fly && g.hp < g.max / 2) { g.fly = false; B.fx.push({ kind: 'text', map: g.map, x: g.x, y: g.y - 30, text: 'Landed!', col: '#ffcf5a', t: 0, life: 1.2 }); }
+    g.roarT -= dt;
+    if (g.roarT <= 0) {
+      let best = null, bd = GRU.dragon.roarRange;
+      for (const tw of B.sides[g.map].towers) if (tw && tw.stun <= 0) { const d = dist(tw, g); if (d < bd) { bd = d; best = tw; } }
+      if (best) { best.stun = g.roarDur; g.roarT = g.roarEvery; B.fx.push({ kind: 'roar', map: g.map, x: g.x, y: g.y, tx: best.x, ty: best.y, t: 0, life: 0.6 }); }
+      else g.roarT = 0.5;
+    }
+  }
+  if (g.stunT > 0) { g.stunT -= dt; return; }
+  const sp = g.spd * (g.slowT > 0 ? 1 - g.slowAmt : 1);
+  g.d += sp * dt;
+  const L = gruntLane(B, g);
+  if (g.d >= L.len) {
+    g.alive = false;
+    const D = B.sides[g.map];
+    D.hp = Math.max(0, D.hp - g.dmg); D.leakNow += g.dmg;
+    B.fx.push({ kind: 'baseHit', map: g.map, x: L.pts[L.pts.length - 1].x, y: L.pts[L.pts.length - 1].y, text: '-' + g.dmg, t: 0, life: 0.9 });
+    B.events.push({ type: 'baseHit', side: g.map, dmg: g.dmg });
+    if (D.hp <= 0) endBattle(B, 1 - g.map);
+    return;
+  }
+  placeGrunt(B, g);
+}
+
+function targetable(tw, g) { return g.alive && g.stealthT <= 0 && (g.fly ? TOW[tw.type].air : TOW[tw.type].ground); }
+
+function pickTargets(B, s, tw, st) {
+  const inR = B.grunts.filter(g => g.map === s && targetable(tw, g) && dist(g, tw) <= st.range);
+  if (!inR.length) return [];
+  // Cavalry steals aggro: towers within its taunt radius must target it
+  const taunters = inR.filter(g => g.taunt && dist(g, tw) <= g.taunt);
+  const score = { first: g => g.prog, strong: g => g.hp, weak: g => -g.hp, close: g => -dist(g, tw) }[tw.target];
+  const sort = arr => arr.sort((a, b) => score(b) - score(a));
+  const out = sort(taunters).concat(sort(inR.filter(g => !taunters.includes(g))));
+  return out.slice(0, st.shots);
+}
+
+function towerTick(B, s, tw, dt) {
+  tw.flash = Math.max(0, tw.flash - dt);
+  if (tw.stun > 0) { tw.stun -= dt; return; }
+  tw.cd -= dt;
+  if (tw.cd > 0) return;
+  const st = towerStats(tw), tg = pickTargets(B, s, tw, st);
+  if (!tg.length) { tw.cd = 0.1; return; }
+  tw.cd = st.rate; tw.flash = 0.15;
+  tw.aim = Math.atan2(tg[0].y - tw.y, tg[0].x - tw.x);
+  for (const g of tg) {
+    if (tw.type === 'archer') B.projs.push({ kind: 'arrow', map: s, x: tw.x, y: tw.y - 34, tg: g, spd: 620, dmg: st.dmg, tw });
+    else if (tw.type === 'mage') B.projs.push({ kind: 'orb', map: s, x: tw.x, y: tw.y - 40, tg: g, spd: 480, dmg: st.dmg, tw });
+    else {
+      // lead the target a little
+      const ahead = { ...g }; const L = gruntLane(B, g); const p = lanePos(L, g.d + g.spd * 0.5 * (g.slowT > 0 ? 1 - g.slowAmt : 1) * (g.stunT > 0 ? 0 : 1));
+      B.projs.push({ kind: 'rock', map: s, x0: tw.x, y0: tw.y - 30, tx: p.x, ty: p.y, t: 0, dur: 0.55, x: tw.x, y: tw.y, dmg: st.dmg, tw, primary: g, splash: st.splash });
+    }
+  }
+}
+
+function projTick(B, dt) {
+  for (const p of B.projs) {
+    if (p.done) continue;
+    if (p.kind === 'rock') {
+      p.t += dt; const k = Math.min(1, p.t / p.dur);
+      p.x = p.x0 + (p.tx - p.x0) * k; p.y = p.y0 + (p.ty - p.y0) * k; p.h = Math.sin(k * Math.PI) * 70;
+      if (k >= 1) { p.done = true; rockImpact(B, p); }
+      continue;
+    }
+    const g = p.tg;
+    if (!g.alive || g.stealthT > 0) { p.done = true; continue; }
+    const dx = g.x - p.x, dy = (g.y - (g.fly ? 22 : 6)) - p.y, d = Math.hypot(dx, dy), mv = p.spd * dt;
+    p.ang = Math.atan2(dy, dx);
+    if (d <= mv + 4) { p.done = true; primaryHit(B, p.map, p.tw, g, p.dmg); }
+    else { p.x += dx / d * mv; p.y += dy / d * mv; }
+  }
+  B.projs = B.projs.filter(p => !p.done);
+}
+
+function rockImpact(B, p) {
+  B.fx.push({ kind: 'boom', map: p.map, x: p.tx, y: p.ty, r: p.splash, t: 0, life: 0.45 });
+  const hitList = B.grunts.filter(g => g.map === p.map && g.alive && !g.fly && dist(g, { x: p.tx, y: p.ty }) <= p.splash);
+  hitList.sort((a, b) => dist(a, { x: p.tx, y: p.ty }) - dist(b, { x: p.tx, y: p.ty }));
+  hitList.forEach((g, i) => hit(B, p.map, p.tw, g, p.dmg, true));
+  if (hitList.length) chainBounces(B, p.map, p.tw, hitList[0], p.dmg, new Set(hitList));
+}
+
+function primaryHit(B, s, tw, g, dmg) {
+  const landed = hit(B, s, tw, g, dmg, true);
+  const m = tw.mods;
+  if (landed && m.area && tw.type !== 'catapult') {
+    const A = BAL.mods.area, r = A.radius[m.area - 1];
+    B.fx.push({ kind: 'boom', map: s, x: g.x, y: g.y, r, t: 0, life: 0.35, soft: true });
+    for (const o of B.grunts) if (o !== g && o.map === s && targetable(tw, o) && dist(o, g) <= r) hit(B, s, tw, o, dmg * A.pct[m.area - 1], false);
+  }
+  chainBounces(B, s, tw, g, dmg, new Set([g]));
+}
+
+function chainBounces(B, s, tw, from, dmg, used) {
+  const n = towerStats(tw).bounce; let last = from, d = dmg;
+  for (let k = 0; k < n; k++) {
+    let best = null, bd = 130;
+    for (const o of B.grunts) if (o.map === s && !used.has(o) && targetable(tw, o)) { const dd = dist(o, last); if (dd < bd) { bd = dd; best = o; } }
+    if (!best) break;
+    d *= tw.type === 'mage' ? 0.8 : 0.7;
+    B.fx.push({ kind: 'zap', map: s, x: last.x, y: last.y - 10, tx: best.x, ty: best.y - 10, col: tw.type === 'mage' ? '#b98cff' : '#ffe08a', t: 0, life: 0.25 });
+    used.add(best); hit(B, s, tw, best, d, false); last = best;
+  }
+}
+
+function hit(B, s, tw, g, dmg, primary) {
+  if (!g.alive) return false;
+  if (g.dodges > 0) {
+    g.dodges--; g.stealthT = g.stealthDur;
+    B.fx.push({ kind: 'text', map: s, x: g.x, y: g.y - 26, text: 'Dodge!', col: '#c9f', t: 0, life: 0.8 });
+    return false;
+  }
+  if (g.evasion && B.rng() < g.evasion) { B.fx.push({ kind: 'text', map: s, x: g.x, y: g.y - 26, text: 'miss', col: '#ddd', t: 0, life: 0.6 }); return false; }
+  const m = tw.mods, M = BAL.mods;
+  if (m.poison) { g.poisonDps = Math.max(g.poisonT > 0 ? g.poisonDps : 0, M.poison.dps[m.poison - 1]); g.poisonT = M.poison.dur; }
+  if (m.slow) { g.slowAmt = Math.max(g.slowT > 0 ? g.slowAmt : 0, M.slow.amt[m.slow - 1]); g.slowT = M.slow.dur; }
+  if (m.stun && B.rng() < M.stun.chance[m.stun - 1]) g.stunT = Math.max(g.stunT, M.stun.dur * (g.type === 'dragon' ? 0.5 : 1));
+  g.hitFlash = 0.1;
+  const weak = GRU[g.type].weakTo && GRU[g.type].weakTo[tw.type];
+  if (weak) B.fx.push({ kind: 'weak', map: s, x: g.x, y: g.y - 18, t: 0, life: 0.3 });
+  const siege = TOW[tw.type].armorBonus && GRU[g.type].armored && !g.fly;   // siege vs armor: bonus damage, ignores damage reduction
+  damage(B, g, dmg * (weak || 1) * (siege ? TOW[tw.type].armorBonus : 1), s, false, siege);
+  return true;
+}
+
+function damage(B, g, amt, s, dot, pierce) {
+  if (!g.alive) return;
+  g.hp -= amt * (pierce ? 1 : 1 - g.dr);
+  if (g.hp <= 0) {
+    g.alive = false;
+    const D = B.sides[s]; D.coins += g.reward; D.kills++;
+    B.fx.push({ kind: 'coin', map: s, owner: s, x: g.x, y: g.y - 20, text: '+' + g.reward, t: 0, life: 1 });
+    B.fx.push({ kind: 'die', map: s, x: g.x, y: g.y, type: g.type, t: 0, life: 0.5 });
+  }
+}
+
+function ageFx(B, dt) { for (const f of B.fx) f.t += dt; B.fx = B.fx.filter(f => f.t < f.life); }
+
+// ---------------------------------------------------------------- ENEMY AI
+function aiPlan(B, s) {
+  const cfg = B.ai[s], skill = cfg.skill, rng = B.rng;
+  const me = B.sides[s], op = B.sides[1 - s], r = B.round;
+  // what is the opponent sending at us?
+  let opVal = 0, opAir = 0;
+  for (const t of op.lastArmy) { opVal += GRU[t].cost; if (GRU[t].fly) opAir += GRU[t].cost; }
+  const airFrac = opVal ? opAir / opVal : 0.3;
+  const myDef = towerValue(me);
+  // grunts already standing on our map count as an immediate threat
+  const frozenThreat = B.grunts.filter(g => g.map === s).reduce((a, g) => a + GRU[g.type].cost * (g.hp / g.max), 0);
+
+  let share = 0.5;                                 // share of coins for offense
+  if (r === 1) share = 0.4 + rng() * 0.2;
+  else {
+    if (me.leakLast >= 3) share -= 0.12 * skill + 0.05;
+    if (opVal + frozenThreat > myDef * 0.9) share -= 0.1;
+    if (op.leakLast >= 3) share += 0.1 * skill + 0.05;
+    if (me.hp < op.hp - 8) share -= 0.08;
+    if (me.hp > op.hp + 8) share += 0.05;
+    if (frozenThreat > 60) share -= 0.1;
+  }
+  const strat = STRATS[cfg.strat || 'balanced'];
+  if (cfg.offShare != null) share = cfg.offShare;
+  else { share = strat.off(r) + (share - 0.5) * 0.6; share += (rng() - 0.5) * 0.3 * (1.2 - skill); }
+  share = clamp(share, 0.15, 0.9);
+
+  // weaker AIs hesitate and leave coins unspent
+  const startCoins = me.coins * (cfg.spend != null ? cfg.spend : 0.5 + 0.5 * skill);   // sharper commanders put more of their coins to work
+  let reserve = me.coins - startCoins, defBudget = startCoins * (1 - share), hoard = false;
+  // Siege Master hoards between sieges; Dragon Lord saves up for Dragons
+  if (strat.pulse && !strat.pulse(r)) { defBudget = startCoins * 0.4; hoard = true; }
+  if (strat.saveFor && !gruntLocked(B, strat.saveFor, s) && me.coins < summonCost(me, strat.saveFor) + 40 && r % 2 === 1) { defBudget = startCoins * 0.3; hoard = true; }
+  aiDefend(B, s, cfg.noArmy ? me.coins : Math.min(defBudget, me.coins - 20), airFrac, skill, strat);   // keep enough for at least one summon
+  aiAttack(B, s, skill, cfg, reserve, strat, hoard);
+}
+
+function aiDefend(B, s, budget, airFrac, skill, strat = STRATS.balanced) {
+  const me = B.sides[s], map = B.maps[s], rng = B.rng, r = B.round;
+  let spent = 0, guard = 60;
+  const order = map.slots.map((_, i) => i).sort((a, b) => map.cover[b] - map.cover[a]);
+  while (guard-- > 0) {
+    const left = Math.min(budget - spent, me.coins);
+    const towers = me.towers.filter(Boolean);
+    const empty = order.filter(i => !me.towers[i]);
+    const want = Math.min(map.slots.length, 2 + Math.floor(r * 0.8));
+    const opts = [];
+    if (empty.length && towers.length < want) {
+      const aa = towers.filter(t => TOW[t.type].air).length;
+      const needAir = !strat.noAirSense && (airFrac > 0.3 || r >= 4);
+      const tw8 = strat.towers || { catapult: 1.3, archer: 1, mage: 1 };
+      const pickT = list0 => { const list = list0.filter(t => me.ars.towers.has(t)); if (!list.length) return 'archer'; const tot = list.reduce((a, t) => a + (tw8[t] || 0.3), 0); let x = rng() * tot; for (const t of list) { x -= tw8[t] || 0.3; if (x <= 0) return t; } return list[0]; };
+      let type;
+      if (needAir && aa < Math.max(1, Math.ceil(towers.length * (0.4 + airFrac * 0.5)))) type = pickT(['archer', 'mage']);
+      else type = pickT(TOWER_TYPES);
+      if (skill < 0.5 && rng() < 0.4) type = pickT(TOWER_TYPES.slice().sort(() => rng() - 0.5).slice(0, 1));
+      if (TOW[type].cost > left) type = 'archer';
+      const key = TOW[type].air ? (i => map.aCover[i] * 2 + map.gCover[i]) : (i => map.gCover[i]);
+      const best = empty.slice().sort((a, b) => key(b) - key(a));
+      const slot = skill > rng() ? best[0] : empty[(rng() * empty.length) | 0];
+      opts.push({ cost: TOW[type].cost, w: 3, run: () => actBuild(B, s, slot, type) });
+    }
+    for (const tw of towers) {
+      const rel = TOW[tw.type].air ? 1 : Math.max(0.1, 1 - airFrac * (0.4 + skill));   // don't pour coins into catapults vs flyers
+      for (const k of ['dmg', 'spd']) { const c = towerUpCost(tw, k); if (c != null) opts.push({ cost: c, w: rel * 1.2 / (1 + tw[k]), run: () => actTowerUp(B, s, tw.slot, k) }); }
+      const pref = { archer: ['multi', 'poison', 'slow'], catapult: ['area', 'stun', 'poison'], mage: ['bounce', 'stun', 'slow'] }[tw.type];
+      for (const m of MOD_TYPES) {
+        const c = modCost(tw, m, me); if (c == null) continue;
+        const pi = pref.indexOf(m), w = pi >= 0 ? (1.3 - pi * 0.3) * (0.4 + skill) : 0.15;
+        opts.push({ cost: c, w: rel * w / (1 + tw.mods[m]), run: () => actMod(B, s, tw.slot, m) });
+      }
+    }
+    const ok = opts.filter(o => o.cost <= left);
+    if (!ok.length) break;
+    let tot = ok.reduce((a, o) => a + o.w, 0), x = rng() * tot, pick = ok[0];
+    for (const o of ok) { x -= o.w; if (x <= 0) { pick = o; break; } }
+    const before = me.coins;
+    if (!pick.run()) break;
+    spent += before - me.coins;
+  }
+}
+
+function aiAttack(B, s, skill, cfg, reserve = 0, strat = STRATS.balanced, hoard = false) {
+  const me = B.sides[s], op = B.sides[1 - s], rng = B.rng, r = B.round;
+  if (cfg.noArmy) return;                                                   // test: pure turtle, never summons
+  if (cfg.token) { if (!actSummon(B, s, 'rogue')) actSummon(B, s, 'knight'); return; }   // test: one cheap unit per round
+  let ground = 0, aa = 0, mage = 0, single = 0;
+  for (const t of (B.towerSnap ? B.towerSnap[1 - s] : op.towers)) if (t) {
+    const v = t.invested;
+    if (TOW[t.type].air) aa += v; else ground += v;
+    if (t.type === 'mage' || t.mods.area || t.mods.bounce) mage += v; else single += v;
+  }
+  const w = { knight: 1, rogue: 0.8, cavalry: r >= 2 ? 0.8 : 0.2, gargoyle: 0.8, bats: 0.8, dragon: 0 };
+  const sk = skill;
+  if (ground > aa) { w.gargoyle += 1.2 * sk; w.bats += 1 * sk; w.dragon += 0.6 * sk; }
+  if (aa > ground * 1.5) { w.knight += 0.6 * sk; w.cavalry += 0.6 * sk; w.rogue += 0.4 * sk; }
+  if (mage > single) { w.bats *= 1 - 0.6 * sk; w.rogue *= 1 - 0.5 * sk; w.cavalry += 0.6 * sk; w.knight += 0.4 * sk; }
+  else { w.bats += 0.6 * sk; w.rogue += 0.5 * sk; }
+  if (r >= GRU.dragon.unlock) w.dragon += 0.25 + (aa < ground ? 0.6 : 0);
+  if (cfg.only) for (const k in w) w[k] = cfg.only.includes(k) ? 1 : 0;
+  // commander's preferred army (non-adaptive commanders mostly ignore counters)
+  const pref = typeof strat.units === 'function' ? strat.units(r) : strat.units;
+  if (pref && !cfg.only) for (const k in w) w[k] = (strat.adaptive ? w[k] : w[k] * 0.15) + (pref[k] || 0);
+  for (const t of GRUNT_TYPES) if (gruntLocked(B, t, s)) w[t] = 0;
+  const themed = pref && !strat.adaptive;
+
+  // commit to a 2-type core army (kept for several rounds so upgrades compound)
+  if (!cfg.only && !themed && (!cfg.core || r - cfg.coreSince >= 8 + Math.round(skill * 4) || (r === GRU.dragon.unlock && w.dragon > 1))) {
+    const avail = GRUNT_TYPES.filter(t => !gruntLocked(B, t, s) && w[t] > 0);
+    const scored = avail.map(t => [t, w[t] * (1 + rng() * 1.5 * (1.1 - skill))]).sort((a, b) => b[1] - a[1]);
+    cfg.core = scored.slice(0, 2).map(x => x[0]); cfg.coreSince = r;
+  }
+  // waves of one type arrive as a dense push, so each round leans on one core type
+  if (cfg.core) { const lead = cfg.core[rng() < 0.6 ? 0 : 1]; for (const t of GRUNT_TYPES) w[t] = t === lead ? w[t] + 3 : cfg.core.includes(t) ? w[t] * 0.3 : w[t] * 0.05; }
+  // grunt upgrades from round 3
+  if (!hoard && r >= 3 && rng() < 0.35 + 0.4 * skill) {
+    const fav = cfg.core ? cfg.core[rng() < 0.7 ? 0 : 1] : Object.keys(w).filter(k => !gruntLocked(B, k, s)).sort((a, b) => w[b] - w[a])[0];
+    const kinds = strat.upg ? strat.upg : r >= 7 && me.up[fav].hp >= 2 ? ['ct', 'sp', 'hp'] : ['hp', 'sp'];
+    for (const k of kinds) { const c = gruntUpCost(me, fav, k); if (c != null && c <= me.coins * 0.45) { actGruntUp(B, s, fav, k); break; } }
+  }
+
+  let guard = 200;
+  while (!hoard && guard-- > 0) {
+    const ok = GRUNT_TYPES.filter(t => !gruntLocked(B, t, s) && summonCost(me, t) <= me.coins - reserve && w[t] > 0);
+    if (!ok.length) break;
+    let tot = ok.reduce((a, t) => a + w[t], 0), x = rng() * tot, pick = ok[0];
+    for (const t of ok) { x -= w[t]; if (x <= 0) { pick = t; break; } }
+    if (!actSummon(B, s, pick)) break;
+  }
+  // never leave a round without a summon (avoids handing the enemy the idle bounty)
+  if (!me.bought.length) { const cheap = GRUNT_TYPES.filter(t => !gruntLocked(B, t, s)).sort((a, b) => summonCost(me, a) - summonCost(me, b))[0]; actSummon(B, s, cheap); }
+}
+
+if (typeof module !== 'undefined') module.exports = { META, makeArsenal, enemyArsenal, ALL_ITEMS, STRATS, BAL, STAGES, TOW, GRU, DW, DH, newBattle, step, startExec, buildMap, distToSeg, towerValue, actSummon, actBuild, actMod };

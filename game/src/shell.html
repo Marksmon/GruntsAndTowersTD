@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Grunts and Towers TD</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;900&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE: storybook medieval war-table, warm and punchy
+   IDEA: a commander's campaign table — wooden frame, parchment cards, two realms side by side
+   PICTURE: the living battlefield fills the screen; build panel is a carved wooden board
+   COLOUR and TYPE: walnut #1d1610, parchment #f3e6c8, gold #f2b544, blue realm #3f86e0, red realm #e0553f; Cinzel titles, Nunito UI
+   LAYOUT: landscape only — HUD strip on top, your realm left, enemy realm OR command board right */
+:root{--wood:#1d1610;--wood2:#2c2219;--wood3:#3a2d20;--parch:#f3e6c8;--ink:#f6ecd6;--mute:#bfae8f;--gold:#f2b544;--gold2:#ffd77a;--blue:#3f86e0;--red:#e0553f;--green:#6fcf5a;--bad:#7a6a55}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#0d0a07;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+body{font:700 18px/1.2 Nunito,system-ui,sans-serif;color:var(--ink)}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:3px solid var(--gold2);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#wrap{position:fixed;inset:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#fit{position:relative;width:100%;height:100%;overflow:hidden}
+#stage{position:absolute;left:50%;top:50%;transform-origin:center;overflow:hidden;background:var(--wood)}
+#cv{position:absolute;left:0;top:0}
+</style>
+</head>
+<body>
+<div id="wrap"><div id="fit"><div id="stage">
+<canvas id="cv"></canvas>
+
+<style>
+#hud{position:absolute;left:0;right:0;top:0;height:52px;display:flex;align-items:center;gap:10px;padding:0 10px;background:linear-gradient(#2e2318,#1d1610);border-bottom:2px solid #4a3826}
+.hbtn{height:40px;min-width:44px;padding:0 12px;border-radius:10px;background:var(--wood3);border:2px solid #5a4630;font-weight:900;font-size:17px;display:flex;align-items:center;justify-content:center;gap:6px}
+.hbtn:active{transform:translateY(1px)}
+.side{display:flex;align-items:center;gap:8px;flex:1}
+.side.r{justify-content:flex-end}
+.hp{position:relative;width:150px;height:22px;border-radius:11px;background:#120d09;border:2px solid #4a3826;overflow:hidden}
+.hp i{position:absolute;inset:0;width:100%;transition:width .3s}
+.hp b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:14px;text-shadow:0 1px 2px #000}
+.tag{font:900 15px Cinzel,serif;letter-spacing:.02em}
+.coins{display:flex;align-items:center;gap:5px;font-weight:900;font-size:20px;color:var(--gold2);min-width:84px}
+#mid{display:flex;flex-direction:column;align-items:center;min-width:220px}
+#mid .rnd{font:900 13px Cinzel,serif;color:var(--mute)}
+#mid .ph{display:flex;align-items:center;gap:8px;font-weight:900;font-size:19px}
+#mid .ph em{font-style:normal;padding:2px 10px;border-radius:8px;font-size:15px}
+.ph .prep{background:#2f5a2a;color:#d9ffc9}.ph .exec{background:#7a2a1e;color:#ffd9cf}
+#clock{font-variant-numeric:tabular-nums;min-width:52px;text-align:left}
+#clock.low{color:#ff8a6a}
+</style>
+<div id="hud" hidden>
+  <button class="hbtn" id="bPause" aria-label="Pause">II</button>
+  <div class="side">
+    <span class="tag" style="color:var(--blue)">YOU</span>
+    <div class="hp"><i id="hp0" style="background:linear-gradient(#69a8ff,#2b6cc4)"></i><b id="hp0t"></b></div>
+    <div class="coins"><span class="ci"></span><span id="coins">0</span></div>
+    <span id="inc" style="font-size:13px;color:var(--mute)"></span>
+  </div>
+  <div id="mid"><div class="rnd" id="rnd">ROUND 1</div><div class="ph"><em id="phase" class="prep">PREPARATION</em><span id="clock">0:30</span></div></div>
+  <div class="side r">
+    <div class="coins" style="color:var(--mute);font-size:16px;min-width:0" title="Enemy coins"><span class="ci"></span><span id="ecoins">0</span></div>
+    <div class="hp"><i id="hp1" style="background:linear-gradient(#ff8a73,#b8321f)"></i><b id="hp1t"></b></div>
+    <span class="tag" style="color:var(--red)">ENEMY</span>
+    <button class="hbtn" id="bSpeed" aria-label="Game speed">1x</button>
+  </div>
+</div>
+
+<style>
+#panel{position:absolute;display:flex;flex-direction:column;border-radius:16px;background:linear-gradient(#2c2219,#221a13);border:3px solid #5a4630;box-shadow:inset 0 0 0 2px #1a130d,0 8px 24px #0008;overflow:hidden}
+#panel[hidden]{display:none}
+.tabs{display:flex;gap:6px;padding:8px 8px 0;flex:none}
+.tabs button{flex:1;height:42px;border-radius:10px 10px 0 0;background:#1a130d;color:var(--mute);font:900 16px Cinzel,serif;border:2px solid #4a3826;border-bottom:0}
+.tabs button.on{background:var(--wood3);color:var(--gold2)}
+#pbody{flex:1;overflow-y:auto;overflow-x:hidden;padding:10px;background:var(--wood3);margin:0 8px;border-radius:0 0 10px 10px;border:2px solid #4a3826;border-top:0;touch-action:pan-y}
+.pfoot{flex:none;display:flex;align-items:center;gap:8px;padding:8px}
+#line{flex:1;height:56px;display:flex;align-items:center;gap:4px;overflow-x:auto;overflow-y:hidden;padding:4px 6px;border-radius:10px;background:#140f0a;border:2px solid #4a3826;touch-action:pan-x}
+#line .lbl{flex:none;font-size:12px;color:var(--mute);line-height:1.1;margin-right:4px}
+.lu{flex:none;position:relative;width:40px;height:40px;border-radius:8px;background:#2a2017;border:2px solid #5a4630;display:grid;place-items:center}
+.lu img{width:34px;height:34px}
+.lu.old{opacity:.55;border-style:dashed}
+.lu .n{position:absolute;right:-3px;bottom:-4px;font-size:12px;background:#000c;border-radius:6px;padding:0 3px}
+.lu .x{position:absolute;right:-4px;top:-6px;width:16px;height:16px;border-radius:50%;background:#b8321f;font-size:11px;line-height:16px;text-align:center}
+#bReady{flex:none;height:56px;padding:0 18px;border-radius:12px;font:900 18px Cinzel,serif;color:#2a1a05;background:linear-gradient(#ffd77a,#e09a1f);border:2px solid #ffe9b0;box-shadow:0 3px 0 #8a5a10;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1}
+#bReady small{font:800 12px Nunito;margin-top:3px}
+#bReady.warn{background:linear-gradient(#ff9b7a,#d4502c);border-color:#ffd0c0;box-shadow:0 3px 0 #7a2410}
+#bReady.warn small{color:#3a0d02;max-width:130px;text-align:center}
+#bReady:active{transform:translateY(2px);box-shadow:0 1px 0 #8a5a10}
+.tip{color:var(--mute);font-size:16px;line-height:1.35;padding:6px 4px}
+.tip b{color:var(--ink)}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.card{border-radius:12px;background:#2a2017;border:2px solid #5a4630;padding:8px;display:flex;flex-direction:column;gap:6px}
+.card h4{margin:0;font:900 16px Cinzel,serif;color:var(--gold2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .ic{width:44px;height:44px;flex:none}
+.row{display:flex;align-items:center;gap:8px}
+.sm{font-size:13px;color:var(--mute);line-height:1.25}
+.chip{display:inline-block;font-size:11px;font-weight:900;padding:1px 6px;border-radius:6px;background:#3d2f21;color:var(--parch);margin-right:3px}
+.chip.air{background:#244a6b}.chip.gnd{background:#4b3a1e}
+.btn{border-radius:10px;min-height:44px;padding:4px 8px;font-weight:900;font-size:15px;background:linear-gradient(#4b3a28,#3a2d20);border:2px solid #6b5438;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1;text-align:center}
+.btn small{font-size:12px;font-weight:800;color:var(--mute)}
+.btn .cost{display:flex;align-items:center;gap:3px;color:var(--gold2);font-size:14px}
+.btn.go{background:linear-gradient(#ffd77a,#e09a1f);color:#2a1a05;border-color:#ffe9b0}
+.btn.go .cost,.btn.go small{color:#4a2c05}
+.btn[disabled]{opacity:.42;filter:grayscale(.6)}
+.btn.on{background:linear-gradient(#3f86e0,#2b5fa8);border-color:#9cc6ff}
+.btn:active:not([disabled]){transform:translateY(1px)}
+.ci{display:inline-block;width:16px;height:16px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff3b0,#f2b544 45%,#a8650d);box-shadow:0 0 0 1.5px #6b3f06;flex:none}
+.coins .ci{width:20px;height:20px}
+.seg{display:flex;gap:4px}.seg .btn{flex:1;min-height:40px;font-size:14px}
+.mods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.mods .btn{min-height:54px}
+.mods .btn b{font-size:14px}
+.lv{font-size:12px;color:#9fd2ff}
+.ups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.ups .btn{min-height:44px;padding:2px;font-size:12px}
+.army{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.army .card{padding:6px;gap:4px}
+.army .stat{font-size:12px;color:var(--mute);line-height:1.2;min-height:30px}
+.lock{position:relative}
+.lock::after{content:attr(data-lock);position:absolute;inset:0;border-radius:10px;background:#000a;display:grid;place-items:center;font-size:14px;color:var(--gold2);text-align:center;padding:10px}
+.scout{display:flex;gap:10px;height:100%}
+.scout canvas{flex:none;border-radius:10px;border:2px solid #5a4630}
+</style>
+<div id="panel" hidden>
+  <div class="tabs" role="tablist">
+    <button data-act="tab:towers" id="tTowers">Towers</button>
+    <button data-act="tab:army" id="tArmy">Barracks</button>
+    <button data-act="tab:scout" id="tScout">Scout</button>
+  </div>
+  <div id="pbody"></div>
+  <div class="pfoot">
+    <div id="line"></div>
+    <button id="bReady">READY<small id="readyT">0:30</small></button>
+  </div>
+</div>
+
+<style>
+#toast{position:absolute;left:50%;top:78px;transform:translateX(-50%);padding:10px 26px;border-radius:14px;background:#1d1610ee;border:2px solid var(--gold);font:900 24px Cinzel,serif;color:var(--gold2);pointer-events:none;opacity:0;transition:opacity .25s;white-space:nowrap;text-align:center}
+#toast small{display:block;font:700 14px Nunito;color:var(--parch)}
+#toast.show{opacity:1}
+.ov{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,#1d1610dd,#0d0a07f2)}
+.ov[hidden]{display:none}
+.box{width:min(560px,92%);border-radius:18px;padding:22px;background:linear-gradient(#2c2219,#1d1610);border:3px solid #6b5438;text-align:center;box-shadow:0 12px 40px #000a}
+.box h2{margin:0 0 6px;font:900 40px/1.05 Cinzel,serif;color:var(--gold2)}
+.box p{margin:6px 0 14px;color:var(--parch);font-size:17px}
+.box .btns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.box .btn{min-width:150px;font-size:17px;min-height:50px}
+</style>
+<div id="toast"></div>
+
+<style>
+#menu{background:radial-gradient(ellipse at 50% 30%,#3a2d20,#120d09 75%);flex-direction:column;justify-content:flex-start;align-items:stretch;padding:10px 18px 0;gap:8px}
+.mhead{display:flex;align-items:center;gap:16px;flex:none}
+.mhead h1{flex:1}
+.mtabs{display:flex;gap:6px}.mtabs button{height:42px;padding:0 20px;border-radius:10px;background:#1a130d;border:2px solid #4a3826;color:var(--mute);font:900 17px Cinzel,serif}.mtabs button.on{background:var(--wood3);color:var(--gold2);border-color:#7a5e3c}
+.ingots{display:flex;align-items:center;gap:8px;padding:6px 14px;border-radius:12px;background:#1a130d;border:2px solid #6b5438;font-weight:900;font-size:22px;color:var(--gold2)}.ingots small{font-size:12px;color:var(--mute);font-weight:800}
+.ing{display:inline-block;width:22px;height:14px;background:linear-gradient(#fff3b8,#f2b544 55%,#a8650d);clip-path:polygon(20% 0,80% 0,100% 100%,0 100%);flex:none}
+.mbody{flex:1;overflow-y:auto;overflow-x:hidden;padding-bottom:14px;touch-action:pan-y}
+.mbody[hidden]{display:none}
+#menu h1{margin:0;font:900 34px/1 Cinzel,serif;color:var(--gold2);text-shadow:0 3px 0 #6b3f06,0 8px 20px #000;text-align:center}
+#menu .sub{color:var(--parch);font-size:14px;line-height:1.3;margin:0 0 8px}
+.stages{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.arm h3{margin:12px 2px 6px;font:900 17px Cinzel,serif;color:var(--gold2)}.arm h3:first-child{margin-top:2px}
+.arm .note{font-size:13px;color:var(--mute);margin:0 2px 4px}
+.items{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px}
+.item{border-radius:12px;background:#2a2017;border:2px solid #5a4630;padding:8px;display:flex;flex-direction:column;gap:5px}
+.item.own{border-color:#4f7a3a;background:#232a17}
+.item h4{margin:0;font:900 15px Cinzel,serif;color:var(--gold2)}
+.item .sm{font-size:12px}
+.item .btn{min-height:40px;margin-top:auto}
+.item .btn.conf{background:linear-gradient(#ff9b7a,#d4502c);color:#2a0a02;border-color:#ffd0c0}
+.owned{margin-top:auto;font-size:13px;color:#9fe08a;font-weight:900;text-align:center;padding:9px 0}
+.ibadge{position:relative;width:40px;height:40px;flex:none}.ibadge img{width:40px;height:40px}.ibadge b{position:absolute;right:-4px;bottom:-2px;width:18px;height:18px;border-radius:50%;border:2px solid #1d1610;font-size:10px;color:#1d1610;display:grid;place-items:center}
+.stg{border-radius:14px;background:#2a2017;border:3px solid #5a4630;padding:7px;display:flex;flex-direction:column;gap:4px;text-align:left}
+.stg canvas{width:100%;height:112px;object-fit:contain;border-radius:8px;background:#0d0a07}
+.stg h3{margin:0;font:900 15px Cinzel,serif;color:var(--gold2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stg .sm{font-size:12px;line-height:1.25}
+.stg.locked{opacity:.5}
+.stg:not(.locked):active{transform:translateY(2px)}
+.diff{display:flex;gap:2px}.diff i{flex:1;height:5px;border-radius:3px;background:#4a3826}.diff i.on{background:var(--red)}
+#rotate{position:fixed;inset:0;z-index:9;display:none;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#0d0a07;color:var(--parch);font:800 20px Nunito,sans-serif;text-align:center;padding:30px}
+#rotate .ph{width:70px;height:120px;border:5px solid var(--gold);border-radius:14px;animation:rot 1.8s ease-in-out infinite}
+@keyframes rot{0%,30%{transform:rotate(0)}60%,100%{transform:rotate(-90deg)}}
+@media (orientation:portrait){#rotate{display:flex}}
+</style>
+<div class="ov" id="menu">
+  <div class="mhead">
+    <h1>Grunts &amp; Towers</h1>
+    <div class="mtabs" role="tablist"><button data-act="mtab:camp" id="mtCamp" class="on">Campaign</button><button data-act="mtab:arm" id="mtArm">Armory</button></div>
+    <div class="ingots" title="Gold Ingots — earned from battles, spent in the Armory"><i class="ing"></i><span id="ingots">0</span><small>Gold Ingots</small></div>
+  </div>
+  <div class="mbody" id="mCamp">
+    <div class="sub">Each round: <b>prepare</b> (build towers, summon grunts) then <b>execute</b>. Grunts still alive when the clock runs out freeze and resume next round. Summon every round or the enemy gets a bounty. Win battles to earn <b>Gold Ingots</b> and unlock towers, grunts, modifiers and skills in the <b>Armory</b>.</div>
+    <div class="stages" id="stages"></div>
+  </div>
+  <div class="mbody" id="mArm" hidden></div>
+</div>
+<div class="ov" id="pause" hidden><div class="box"><h2>Paused</h2><p id="pauseInfo"></p><div class="btns"><button class="btn go" data-act="resume">Resume</button><button class="btn" data-act="restart">Restart</button><button class="btn" data-act="quit">Quit to map</button></div></div></div>
+<div class="ov" id="over" hidden><div class="box"><h2 id="overT">Victory!</h2><p id="overP"></p><div class="btns" id="overB"></div></div></div>
+</div></div></div>
+<div id="rotate"><div class="ph"></div>Rotate your phone to landscape to play.</div>
+
+<script>
+/*SIM*/
+</script>
+<script>
+/*UI*/
+</script>
+</body>
+</html>
