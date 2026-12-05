@@ -1,4 +1,4 @@
-# Grunts & Towers TD — Battle Sim Rules & Balance (v12, Dec 2026)
+# Grunts & Towers TD — Battle Sim Rules & Balance (v13, Dec 2026)
 
 Playable build: https://claude.ai/artifact/VYgfEeHkBQiYfbgHg4Pfyg (landscape mobile web prototype). Source: `game/src/` (`sim.js` holds `BAL`, `META`, `STRATS`, `CHAPTERS` and `STAGES`).
 
@@ -141,6 +141,24 @@ Win rate = an average-skill AI "player" (thinking 0.5, balanced) vs that stage, 
 | 9 | King's Road | Sky Warden | Gargoyles/Bats; Archer + Mage defense | 0.5 | 35 | 25% | 15 | 15 | 10 | 6 |
 | 10 | Dragon's Throne (volcanic) | Dragon Emperor | Counters your defense, crowns pushes with Dragons | 0.5 | 15 | 21% | 24 | 27 | 17 | 11 |
 
+## New Medieval Camp units (v13)
+Enemies use these from **chapter 2** (chapter 1 arsenals unchanged). Players can unlock them in the Armory at any time.
+
+| Tower | Cost | Base | Built-in | Modifiers (pick 2 of 3, lvl 1/2/3) | Armory |
+|---|---|---|---|---|---|
+| **Ballista** | 90 | 40 dmg every 2.2 s, range 220, air + ground | Instant bolt along a line through its target, hits the nearest 2 grunts on that line; +50% vs flyers | **Pierce** +1/2/3 grunts · **Sunder** target takes +8/14/20% damage from everything for 3 s · **Harpoon** grounds a flyer for 1/1.5/2 s (Catapults can then hit it) | 80 (mods 35/35/40) |
+| **War Bell** | 70 | No attack | Towers within 130 fire +15% faster (strongest bell only, no stacking); reveals stealthed Rogues within 160. Upgrades: **Aura power** +5% speed per level, **Aura radius** +15 per level | **Rally** towers in aura +10/20/30% damage · **Toll** grunts in aura −10/15/20% speed (not Rams) · **Watchman** towers in aura +15/30/45 range | 70 (mods 35/30/30) |
+
+| Grunt | Cost | HP | Speed | Castle dmg | Kill reward | Ability | Skill (lvl 1/2/3) | Armory |
+|---|---|---|---|---|---|---|---|---|
+| **Battering Ram** | 55 | 420, armored | 30 (40) | 5 | 18 | Immune to slow, stun and Toll | **Reinforced**: −15/25/35% splash damage taken (Catapult hits, Area/Bounce hits) | 60 (skill 40) |
+| **War Priest** | 40 | 130 | 48 (64) | 1 | 12 | Heals allies within 90 for 2% of their max HP per second | **Sanctuary**: 3/4/5% per second; lvl 3: an ally under 30% HP gets a 2 s damage shield (once) | 60 (skill 45) |
+| **Sapper** | 30 | 85 | 68 (90) | 2 | 8 | The first time it passes within 70 of a tower, disables the nearest one for 2 s | **Blast Powder**: 2.5/3/3.5 s; lvl 3: every tower within 70 | 50 (skill 40) |
+
+Unit multipliers for upgrades: Ballista 1.3, War Bell 1.1, Ram 1.3, Priest 1.1, Sapper 0.9.
+
+**AI:** Ballista joins the anti-air picks; a War Bell is built only once 3+ towers stand (max one per 4 towers), on the pad covering the most towers. Commanders send Rams against slow/stun-heavy defences, Sappers against 6+ towers, Priests once 4+ towers stand. Modifier priorities: Ballista Pierce → Sunder → Harpoon; Bell Rally → Watchman → Toll.
+
 ## Chapters 2–5 (v11)
 - **5 chapters × 10 stages.** Chapter 1 *The Borderlands* is the 10 stages above. Then *Frozen North* (snow), *Ashen Frontier* (ash), *Shadow Wilds* (dark forest), *Dragon Realm* (volcanic). Stage labels read `chapter-stage` (e.g. 2-3).
 - **Unlocking:** a stage opens when the previous stage is won, so a chapter opens when stage 10 of the previous chapter is won. The Campaign tab has a chapter bar; locked chapters say which stage to win.
@@ -150,52 +168,52 @@ Win rate = an average-skill AI "player" (thinking 0.5, balanced) vs that stage, 
 - **4 new commander styles** (`STRATS`): Beast Lord (Bats + Cavalry rush, buys unit counts), Shadow Master (Rogue swarms + Bats, Archer defense), Stone Caller (Gargoyles + Knights behind Catapults and Mages), Wyrm Mother (Dragons escorted by Gargoyles). Each stage has its own named commander (`st.cmd`).
 - **Ordering:** in testing, difficulty depended mostly on the map + commander pair; thinking moved it little and inconsistently, and castle HP only sometimes. So each chapter's stages were ordered by measured win rate (two 100-battle passes), with castle HP nudging the openers.
 - **Ingots:** win = 15 + 5 × stage-in-chapter + 10 × chapter index (×2 first clear); loss = 4 + stage-in-chapter + 2 × chapter index.
-- **Result (sawtooth):** chapters open at 74 / 79 / 62 / 72% and end at 10 / 10 / 13 / 14%. Within a chapter the curve mostly falls; a few neighbours sit within sampling noise of each other (±9 points at 100 battles).
+- **Result (sawtooth, v13 with the new units):** chapters open at 75 / 75 / 71 / 69% and end at 13 / 16 / 25 / 15%. Within a chapter the curve mostly falls; a few neighbours sit within sampling noise of each other (±9 points at 100 battles).
 
-| Stage | Name | Commander | Style | Thinking | Enemy castle | Player win rate | Median rounds | Minutes at 3× |
+| Stage | Name | Commander | Style | Thinking | Enemy castle | Player win rate (avg of 2 × 100 battles) | Median rounds | Minutes at 3× |
 |---|---|---|---|---|---|---|---|---|
-| 2-1 | Rimegate | Whiteout Stalker | Shadow Master | 0.3 | 15 | 74% | 22 | 16 |
-| 2-2 | Frostfang Pass | Snow Goblin King | Swarm Lord | 0.35 | 20 | 72% | 23 | 17 |
+| 2-1 | Rimegate | Whiteout Stalker | Shadow Master | 0.3 | 15 | 75% | 26 | 19 |
+| 2-2 | Frostfang Pass | Snow Goblin King | Swarm Lord | 0.35 | 20 | 59% | 19 | 14 |
 | 2-3 | Whitewater Ford | Ice Matron | Stone Caller | 0.35 | 30 | 54% | 19 | 14 |
-| 2-4 | Glacier Steps | Wolf Rider Khan | Beast Lord | 0.4 | 30 | 57% | 12 | 8 |
-| 2-5 | Icemoor | Frost Oracle | Grand Strategist | 0.45 | 30 | 50% | 16 | 11 |
-| 2-6 | Snowdrift Hollow | Glacier Marshal | Iron Marshal | 0.45 | 30 | 45% | 34 | 24 |
-| 2-7 | Wolfden Ridge | Frost Warden | Border Warden | 0.5 | 30 | 22% | 23 | 17 |
-| 2-8 | Frozen Falls | Blizzard Queen | Sky Warden | 0.55 | 30 | 26% | 16 | 11 |
-| 2-9 | Howling Peaks | Storm Warlord | Warlord | 0.55 | 30 | 25% | 19 | 14 |
-| 2-10 | Winterhold Keep | Frost Wyrm Emperor | Dragon Emperor | 0.6 | 30 | 10% | 22 | 16 |
-| 3-1 | Cinder Road | Ember Swarm Lord | Swarm Lord | 0.4 | 45 | 79% | 25 | 18 |
-| 3-2 | Smoke Hollow | Ash Dragon Lord | Dragon Lord | 0.45 | 30 | 59% | 16 | 11 |
-| 3-3 | Charred Bridge | Cinder Emperor | Dragon Emperor | 0.45 | 30 | 56% | 17 | 12 |
-| 3-4 | Ember Fields | Wyrm Mother | Wyrm Mother | 0.5 | 30 | 60% | 19 | 13 |
-| 3-5 | Sulfur Springs | Obsidian Caller | Stone Caller | 0.55 | 30 | 57% | 23 | 17 |
-| 3-6 | Blackrock Gorge | Cinder Raider | Raider Chief | 0.55 | 30 | 36% | 12 | 8 |
-| 3-7 | Ashfall Ruins | Ash Warden | Border Warden | 0.6 | 30 | 34% | 27 | 20 |
-| 3-8 | Obsidian Steps | Smoke Siege Master | Siege Master | 0.65 | 30 | 19% | 22 | 16 |
-| 3-9 | Molten Ford | Smoke Assassin | Shadow Master | 0.65 | 30 | 10% | 14 | 9 |
-| 3-10 | Pyre Citadel | Magma Warlord | Warlord | 0.7 | 30 | 10% | 20 | 14 |
-| 4-1 | Thornwood Edge | Shadow Wyrm | Wyrm Mother | 0.5 | 30 | 62% | 18 | 13 |
-| 4-2 | Mistfen | Root Siege Master | Siege Master | 0.55 | 30 | 60% | 12 | 8 |
-| 4-3 | Hollow Oak | Night Stalker | Shadow Master | 0.55 | 30 | 53% | 14 | 10 |
-| 4-4 | Wraithmoor | Thorn Marshal | Iron Marshal | 0.6 | 30 | 65% | 20 | 15 |
-| 4-5 | Briar Maze | Grove Strategist | Grand Strategist | 0.65 | 30 | 38% | 29 | 21 |
-| 4-6 | Moonlit Glade | Moss Golem Lord | Stone Caller | 0.65 | 30 | 30% | 33 | 25 |
-| 4-7 | Witchroot | Owl Sky Warden | Sky Warden | 0.7 | 30 | 27% | 16 | 11 |
-| 4-8 | Raven Hollow | Briar Raider | Raider Chief | 0.75 | 30 | 19% | 15 | 10 |
-| 4-9 | Gloomwater | Wild Hunt Lord | Beast Lord | 0.75 | 30 | 18% | 19 | 13 |
-| 4-10 | Shadowheart Grove | Bat Queen | Swarm Lord | 0.8 | 30 | 13% | 16 | 11 |
-| 5-1 | Scorched Gate | Lava Warlord | Warlord | 0.6 | 35 | 72% | 15 | 10 |
-| 5-2 | Wyrm's Rest | Basalt Caller | Stone Caller | 0.65 | 30 | 68% | 18 | 13 |
-| 5-3 | Lava Steps | Wyrm Queen | Wyrm Mother | 0.65 | 30 | 57% | 19 | 13 |
-| 5-4 | Dragonbone Field | Drake Lord | Dragon Lord | 0.7 | 30 | 51% | 18 | 13 |
-| 5-5 | Ember Throne Road | Dragon Sage | Grand Strategist | 0.75 | 30 | 42% | 14 | 10 |
-| 5-6 | Magma Falls | Ash Shade | Shadow Master | 0.75 | 30 | 51% | 15 | 10 |
-| 5-7 | Scale Ridge | Dragon God-King | Dragon Emperor | 0.8 | 30 | 30% | 21 | 15 |
-| 5-8 | Burning Spire | Phoenix Warden | Sky Warden | 0.85 | 30 | 25% | 15 | 10 |
-| 5-9 | Dragonfire Keep | Hellhound Rider | Beast Lord | 0.85 | 30 | 20% | 21 | 15 |
-| 5-10 | The Wyrm Throne | Inferno Siege Master | Siege Master | 0.9 | 30 | 14% | 22 | 16 |
+| 2-4 | Glacier Steps | Wolf Rider Khan | Beast Lord | 0.4 | 30 | 53% | 12 | 8 |
+| 2-5 | Icemoor | Blizzard Queen | Sky Warden | 0.45 | 30 | 40% | 17 | 12 |
+| 2-6 | Snowdrift Hollow | Glacier Marshal | Iron Marshal | 0.45 | 30 | 38% | 33 | 24 |
+| 2-7 | Wolfden Ridge | Frost Oracle | Grand Strategist | 0.5 | 30 | 37% | 15 | 10 |
+| 2-8 | Frozen Falls | Frost Warden | Border Warden | 0.55 | 30 | 32% | 21 | 15 |
+| 2-9 | Howling Peaks | Storm Warlord | Warlord | 0.55 | 30 | 22% | 20 | 14 |
+| 2-10 | Winterhold Keep | Frost Wyrm Emperor | Dragon Emperor | 0.6 | 30 | 13% | 23 | 17 |
+| 3-1 | Cinder Road | Ember Swarm Lord | Swarm Lord | 0.4 | 45 | 75% | 32 | 24 |
+| 3-2 | Smoke Hollow | Ash Dragon Lord | Dragon Lord | 0.45 | 30 | 61% | 17 | 12 |
+| 3-3 | Charred Bridge | Wyrm Mother | Wyrm Mother | 0.45 | 30 | 56% | 21 | 15 |
+| 3-4 | Ember Fields | Cinder Emperor | Dragon Emperor | 0.5 | 30 | 55% | 18 | 12 |
+| 3-5 | Sulfur Springs | Obsidian Caller | Stone Caller | 0.55 | 30 | 48% | 33 | 23 |
+| 3-6 | Blackrock Gorge | Cinder Raider | Raider Chief | 0.55 | 30 | 44% | 12 | 8 |
+| 3-7 | Ashfall Ruins | Ash Warden | Border Warden | 0.6 | 30 | 36% | 30 | 22 |
+| 3-8 | Obsidian Steps | Smoke Assassin | Shadow Master | 0.65 | 30 | 26% | 14 | 9 |
+| 3-9 | Molten Ford | Smoke Siege Master | Siege Master | 0.65 | 30 | 25% | 25 | 18 |
+| 3-10 | Pyre Citadel | Magma Warlord | Warlord | 0.7 | 30 | 16% | 23 | 16 |
+| 4-1 | Thornwood Edge | Root Siege Master | Siege Master | 0.5 | 30 | 71% | 11 | 7 |
+| 4-2 | Mistfen | Shadow Wyrm | Wyrm Mother | 0.55 | 30 | 69% | 19 | 13 |
+| 4-3 | Hollow Oak | Night Stalker | Shadow Master | 0.55 | 30 | 54% | 14 | 10 |
+| 4-4 | Wraithmoor | Thorn Marshal | Iron Marshal | 0.6 | 30 | 50% | 19 | 14 |
+| 4-5 | Briar Maze | Moss Golem Lord | Stone Caller | 0.65 | 30 | 48% | 34 | 26 |
+| 4-6 | Moonlit Glade | Owl Sky Warden | Sky Warden | 0.65 | 30 | 41% | 18 | 13 |
+| 4-7 | Witchroot | Bat Queen | Swarm Lord | 0.7 | 30 | 40% | 17 | 11 |
+| 4-8 | Raven Hollow | Grove Strategist | Grand Strategist | 0.75 | 30 | 36% | 31 | 23 |
+| 4-9 | Gloomwater | Wild Hunt Lord | Beast Lord | 0.75 | 30 | 26% | 16 | 11 |
+| 4-10 | Shadowheart Grove | Briar Raider | Raider Chief | 0.8 | 30 | 25% | 15 | 10 |
+| 5-1 | Scorched Gate | Wyrm Queen | Wyrm Mother | 0.6 | 30 | 69% | 21 | 15 |
+| 5-2 | Wyrm's Rest | Drake Lord | Dragon Lord | 0.65 | 30 | 68% | 18 | 13 |
+| 5-3 | Lava Steps | Lava Warlord | Warlord | 0.65 | 35 | 66% | 13 | 9 |
+| 5-4 | Dragonbone Field | Basalt Caller | Stone Caller | 0.7 | 30 | 62% | 17 | 12 |
+| 5-5 | Ember Throne Road | Ash Shade | Shadow Master | 0.75 | 30 | 52% | 15 | 10 |
+| 5-6 | Magma Falls | Phoenix Warden | Sky Warden | 0.75 | 30 | 44% | 16 | 11 |
+| 5-7 | Scale Ridge | Dragon Sage | Grand Strategist | 0.8 | 30 | 41% | 14 | 10 |
+| 5-8 | Burning Spire | Dragon God-King | Dragon Emperor | 0.85 | 30 | 35% | 22 | 15 |
+| 5-9 | Dragonfire Keep | Hellhound Rider | Beast Lord | 0.85 | 30 | 20% | 20 | 15 |
+| 5-10 | The Wyrm Throne | Inferno Siege Master | Siege Master | 0.9 | 30 | 15% | 25 | 18 |
 
-Known issues for chapters: chapter openers aren't strictly harder chapter to chapter (chapter 3 opens easiest); Ironclad on long single-lane maps runs long (2-6 Glacier Marshal ~34 rounds, ~24 min at 3×; 4-6 Moss Golem Lord ~33 rounds).
+Known issues for chapters: chapter openers aren't strictly harder chapter to chapter; chapter 4 ends easier (25%) than the others; Ironclad on long single-lane maps runs long (2-6 Glacier Marshal ~34 rounds, ~24 min at 3×; 4-6 Moss Golem Lord ~33 rounds).
 
 ## Other test findings
 - Never summoning, or summoning one cheap Rogue per round: loses 100%.
@@ -211,6 +229,7 @@ Known issues for chapters: chapter openers aren't strictly harder chapter to cha
 - v5: 10 stages and commanders; Dragon nerfed (300c, 650 HP, unlock round 5, stun reach 140, reward 90); Catapult reworked into an anti-armor siege tower; 3 thematic modifiers per tower; min spawn gap 0.35 s; War Fervor +20%/round with sudden death after round 30; player castle 40.
 - v6: fairness rule — removed the hidden enemy stat adjustment; commanders reordered by natural strength; difficulty set by castle HP and thinking level only; Swarm Lord strengthened.
 - v7: main menu hub (Campaign + Armory); Gold Ingots; starter kit (Archer, Catapult, Knight, Rogue, Bats) with everything else unlockable; per-stage enemy arsenals; stage settings re-tuned for limited arsenals.
+- v13: new units — Ballista, War Bell, Battering Ram, War Priest, Sapper (Armory items, modifiers, skills, art, AI use); enemies use them from chapter 2; chapters 2–5 re-sorted by measured win rate with the new units in play.
 - v12 (UI/UX): larger UI on wide phones (logical height 480 when height/width < 0.52, ~15% bigger text and buttons); menu Continue button (next unwon stage), How-to-play guide (menu, pause, battle), stage cards marked Next / Won / Locked with the next stage highlighted; battle tips cut to 3 steps; Repeat last army button (last round's Preparation + Reinforcement summons, in order, as coins allow); Ready warning "Summon or enemy +N"; War Fervor / Sudden death shown in the HUD round line; tighter Barracks cards.
 - v11: 5 chapters × 10 stages (40 new maps, 4 new commander styles, 40 named commanders), chapter bar on the Campaign tab, chapter-aware ingot rewards; chapters 2–5 tuned by ordering stages on measured win rate.
 - v10 (UI): the HUD no longer shows enemy coins; only the enemy castle HP is visible.

@@ -8,8 +8,8 @@ const R = [{}, {}];
 let B = null, paused = false, speed = 1, tab = 'towers', sel = null, selExec = null, bgCache = [null, null];
 let frozenMsg = 0, shake = [0, 0], overShown = false;
 const COL = ['#3f86e0', '#e0553f'], COLD = ['#1f4f94', '#8f2618'];
-const MODCOL = { poison: '#6fdc4a', slow: '#6fd3ff', stun: '#ffe14a', area: '#ff9a3a', bounce: '#c08cff', multi: '#ffffff' };
-const MODCH = { poison: 'P', slow: 'S', stun: 'Z', area: 'A', bounce: 'B', multi: 'M' };
+const MODCOL = { poison: '#6fdc4a', slow: '#6fd3ff', stun: '#ffe14a', area: '#ff9a3a', bounce: '#c08cff', multi: '#ffffff', pierce: '#e8dcc0', sunder: '#ff7a6a', harpoon: '#9cc6ff', rally: '#ffb35a', toll: '#a0e0ff', watchman: '#f2e27a' };
+const MODCH = { poison: 'P', slow: 'S', stun: 'Z', area: 'A', bounce: 'B', multi: 'M', pierce: 'X', sunder: 'U', harpoon: 'H', rally: 'R', toll: 'T', watchman: 'W' };
 const THEMES = [
   { g1: '#7fbc55', g2: '#5f9a3f', tuft: '#4a8231', p1: '#6b4e2c', p2: '#dcbb80', p3: '#c39e62', deco: ['tree', 'tree', 'bush', 'rock', 'flower'] },
   { g1: '#6aae74', g2: '#467f52', tuft: '#3a6d44', p1: '#5b4a33', p2: '#d2b98d', p3: '#b49a6d', deco: ['pine', 'pine', 'rock', 'bush', 'pond'] },
@@ -180,6 +180,26 @@ function drawTower(tw, side, now, ghost) {
     X.strokeStyle = '#5a3a1e'; X.lineWidth = 4; X.beginPath(); X.moveTo(0, 0); X.lineTo(0, -26); X.stroke();
     fillC('#4a2f18', 0, -27, 5); if (tw.cd > 0.35) fillC('#8f8a80', 0, -28, 3.5);
     X.restore();
+  } else if (tw.type === 'ballista') {
+    X.fillStyle = '#6e4a28'; X.fillRect(-17, -14, 34, 14); X.fillStyle = COL[side]; X.fillRect(-17, -9, 34, 4);
+    fillC('#3e2a17', -11, 2, 5); fillC('#3e2a17', 11, 2, 5); fillC('#8a6a45', -11, 2, 2); fillC('#8a6a45', 11, 2, 2);
+    line(0, -14, 0, -26, '#5a3a1e', 4);
+    X.save(); X.translate(0, -28); X.rotate(tw.aim || 0);
+    X.fillStyle = '#7e5632'; X.fillRect(-8, -3, 28, 6);
+    X.strokeStyle = '#4a2f18'; X.lineWidth = 3.2; X.beginPath(); X.arc(6, 0, 13, -1.35, 1.35); X.stroke();
+    const sx = 6 - fl * 7;
+    line(6 + Math.cos(-1.35) * 13, Math.sin(-1.35) * 13, sx, 0, '#eee', 1); line(6 + Math.cos(1.35) * 13, Math.sin(1.35) * 13, sx, 0, '#eee', 1);
+    if (tw.cd > 0.7) { line(sx, 0, 26, 0, '#d8d0c0', 2.2); poly([26, -2.5, 31, 0, 26, 2.5], '#9aa3ad'); }
+    X.restore();
+  } else if (tw.type === 'bell') {
+    poly([-14, 4, 14, 4, 10, -30, -10, -30], '#9a8a6c', '#6e6048', 1.2);
+    for (let yy = -4; yy > -28; yy -= 8) line(-11, yy, 11, yy, 'rgba(70,55,35,.35)', 1);
+    X.fillStyle = '#5a3d22'; X.fillRect(-15, -34, 30, 5);
+    line(-11, -34, -11, -54, '#5a3d22', 3); line(11, -34, 11, -54, '#5a3d22', 3);
+    poly([-16, -53, 16, -53, 0, -68], COL[side], COLD[side], 1.2);
+    X.save(); X.translate(0, -51); X.rotate(Math.sin(now * 3 + tw.slot) * 0.25);
+    poly([-6, 0, 6, 0, 8.5, 13, -8.5, 13], '#e6b84a', '#8a6410', 1.2); fillC('#8a6410', 0, 14.5, 2.2);
+    X.restore();
   } else {
     poly([-13, 4, 13, 4, 9, -34, -9, -34], '#8a7fa8', '#5e5478', 1.2);
     for (let yy = -4; yy > -32; yy -= 8) line(-11, yy, 11, yy, 'rgba(50,40,80,.35)', 1);
@@ -207,7 +227,7 @@ function drawTower(tw, side, now, ghost) {
 function star(x, y, r, c) { const p = []; for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5 - Math.PI / 2, rr2 = i % 2 ? r * 0.45 : r; p.push(x + Math.cos(a) * rr2, y + Math.sin(a) * rr2); } poly(p, c); }
 
 // ------------------------------------------------------------ grunts (sprites face right)
-const GSIZE = { knight: 10, rogue: 9, cavalry: 13, gargoyle: 11, bats: 6, dragon: 24 };
+const GSIZE = { knight: 10, rogue: 9, cavalry: 13, gargoyle: 11, bats: 6, dragon: 24, ram: 15, priest: 9, sapper: 8 };
 function sprite(type, now, wob, owner, landed) {
   const ph = now * 9 + wob, lg = Math.sin(ph) * 3, flap = Math.sin(now * (type === 'bats' ? 22 : type === 'dragon' ? 5 : 9) + wob);
   const tc = COL[owner];
@@ -260,23 +280,45 @@ function sprite(type, now, wob, owner, landed) {
     fillC('#ffe14a', 34, -26, 1.8);
     if (!landed) poly([0, -16, -12, -40 + w, 14, -38 + w, 16, -16], '#b33a2a', '#4a120c', 1.2);
     X.fillStyle = tc; ell(-2, -16, 6, 2.5); X.fill();
+  } else if (type === 'ram') {
+    fillC('#3e2a17', -10, 3, 5.5); fillC('#3e2a17', 10, 3, 5.5); fillC('#8a6a45', -10, 3, 2.2); fillC('#8a6a45', 10, 3, 2.2);
+    X.fillStyle = '#7a5530'; X.fillRect(-17, -10, 34, 10);
+    poly([-19, -10, 19, -10, 13, -22, -13, -22], tc, '#1d1610', 1.2);
+    for (let i = -10; i <= 10; i += 6) line(i, -10, i + 3, -21, 'rgba(0,0,0,.25)', 1);
+    X.fillStyle = '#5a3d22'; X.fillRect(-15, -7, 36, 5);
+    poly([21, -9, 29, -4.5, 21, 0], '#9aa3ad', '#59606b', 1);
+  } else if (type === 'priest') {
+    line(-2, 0, -2 + lg, 7, '#5a4a3a', 2.4); line(2, 0, 2 - lg, 7, '#5a4a3a', 2.4);
+    poly([-8, 3, 8, 3, 4, -13, -4, -13], '#f0e6cf', '#9a8a6c', 1.2);
+    X.fillStyle = tc; X.fillRect(-1.5, -12, 3, 14);
+    fillC('#cdbb98', 0.5, -17, 6); fillC('#f0e6cf', 0.5, -17.5, 5.2); fillC('#e8c8a0', 1.8, -15.5, 3.2);
+    line(8, 4, 8, -22, '#8a6a45', 1.8); fillC('rgba(140,255,160,.45)', 8, -24, 4.6); fillC('#c8ffd0', 8, -24, 2.4);
+  } else if (type === 'sapper') {
+    line(-2, 0, -2 + lg * 1.2, 7, '#3a2c20', 2.4); line(2, 0, 2 - lg * 1.2, 7, '#3a2c20', 2.4);
+    poly([-7, 2, 6, 2, 3, -10, -4, -10], '#6b5a3a', '#3a2c20', 1.2);
+    X.fillStyle = '#5a3d22'; ell(-7, -6, 5, 6.5); X.fill(); X.strokeStyle = '#2a1d10'; X.lineWidth = 1; X.stroke();
+    line(-12, -6, -2, -6, '#2a1d10', 1);
+    fillC('#3a2c20', 0.5, -13, 5.2); fillC('#d8b890', 2, -12.5, 3); X.fillStyle = tc; X.fillRect(-4.5, -17.5, 10, 2.5);
+    line(-7, -12.5, -9.5, -16.5, '#ccc', 1); fillC(Math.sin(now * 20) > 0 ? '#ffd27a' : '#ff7a2a', -10, -17.5, 1.7);
     X.lineCap = 'butt';
   }
 }
 
 function drawGrunt(g, now, frozen) {
-  const sz = GSIZE[g.type], lift = g.fly ? 26 + Math.sin(now * 3 + g.wob) * 3 : 0;
+  const sz = GSIZE[g.type], lift = isAir(g) ? 26 + Math.sin(now * 3 + g.wob) * 3 : g.fly ? 6 : 0;
   X.save(); X.translate(g.x, g.y);
   X.fillStyle = 'rgba(0,0,0,.28)'; ell(0, 3, sz * (g.fly ? 0.7 : 1), sz * 0.35); X.fill();
   X.strokeStyle = COL[g.owner]; X.lineWidth = 1.6; ell(0, 3, sz * 0.95, sz * 0.38); X.stroke();
   if (g.taunt && !frozen) { X.strokeStyle = 'rgba(255,120,90,.22)'; X.setLineDash([6, 6]); X.lineWidth = 1.5; ell(0, 0, g.taunt * 0.35, g.taunt * 0.14); X.stroke(); X.setLineDash([]); }
   X.translate(0, -lift);
-  const a = g.stealthT > 0 ? 0.3 : 1;
+  const a = g.stealthT > 0 ? (g.revealed ? 0.7 : 0.3) : 1;   // a War Bell reveals stealthed grunts
   X.globalAlpha = a;
   X.save(); if (g.face < 0) X.scale(-1, 1);
   sprite(g.type, frozen ? 0 : now, g.wob, g.owner, g.type === 'dragon' && !g.fly);
   X.restore();
   if (g.hitFlash > 0) { X.globalAlpha = 0.6; fillC('#fff', 0, -sz * 0.6, sz); }
+  if (g.shieldT > 0) { X.globalAlpha = 0.85; X.strokeStyle = '#ffe08a'; X.lineWidth = 2.5; circ(0, -sz * 0.6, sz * 1.3); X.stroke(); }
+  if (g.fly && g.groundT > 0) { X.globalAlpha = 1; line(0, -sz, 0, -sz - 14, '#9cc6ff', 1.5); }
   X.globalAlpha = 1;
   if (g.slowT > 0) { X.strokeStyle = '#6fd3ff'; X.lineWidth = 2; ell(0, 2, sz, sz * 0.4); X.stroke(); }
   if (g.poisonT > 0) for (let i = 0; i < 3; i++) { const k = ((now * 1.5 + i / 3) % 1); X.globalAlpha = 1 - k; fillC('#6fdc4a', (i - 1) * 5, -sz - k * 14, 2); } X.globalAlpha = 1;
@@ -313,6 +355,7 @@ function drawRealm(i, now, s, ox, oy, bg, opts = {}) {
     if (tw) { const r = towerStats(tw).range; X.fillStyle = 'rgba(255,215,122,.10)'; circ(p.x, p.y, r); X.fill(); X.strokeStyle = 'rgba(255,215,122,.7)'; X.lineWidth = 2; X.setLineDash([8, 6]); X.stroke(); X.setLineDash([]); }
   }
   const ents = [];
+  for (const tw of side.towers) if (tw && TOW[tw.type].support) { const r = towerStats(tw).auraR; X.fillStyle = 'rgba(242,181,68,.06)'; circ(tw.x, tw.y, r); X.fill(); X.strokeStyle = 'rgba(242,181,68,.28)'; X.lineWidth = 1.5; X.setLineDash([5, 7]); X.stroke(); X.setLineDash([]); }
   for (const tw of side.towers) if (tw) ents.push({ y: tw.y, d: () => drawTower(tw, i, now) });
   const gs = B.grunts.filter(g => g.map === i);
   for (const g of gs) if (!g.fly) ents.push({ y: g.y, d: () => drawGrunt(g, now, prep) });
@@ -349,6 +392,8 @@ function drawFx(i, now) {
     else if (f.kind === 'baseHit') { X.fillStyle = '#ff6a55'; X.font = '900 26px Cinzel,serif'; X.strokeStyle = '#000'; X.lineWidth = 4; X.strokeText(f.text, f.x, f.y - 90 - k * 30); X.fillText(f.text, f.x, f.y - 90 - k * 30); }
     else if (f.kind === 'die') { for (let n = 0; n < 6; n++) fillC('rgba(230,225,215,.8)', f.x + Math.cos(n) * 14 * k, f.y - 8 + Math.sin(n) * 8 * k - 10 * k, 4 * (1 - k) + 1); }
     else if (f.kind === 'weak') { star(f.x, f.y - k * 8, 5, '#d9b8ff'); }
+    else if (f.kind === 'bolt') { line(f.x, f.y, f.tx, f.ty, 'rgba(240,225,190,.9)', 2.5); }
+    else if (f.kind === 'heal') { X.strokeStyle = 'rgba(140,255,160,.7)'; X.lineWidth = 2; ell(f.x, f.y, 20 + k * 70, (20 + k * 70) * 0.45); X.stroke(); X.fillStyle = '#9fffb0'; X.font = '900 14px Nunito,sans-serif'; X.fillText('+', f.x, f.y - 26 - k * 12); }
   }
   X.globalAlpha = 1;
 }
@@ -385,7 +430,7 @@ function makeIcons() {
   const mk = (fn) => { const c = document.createElement('canvas'); c.width = c.height = 96; const prev = X; X = c.getContext('2d'); fn(); X = prev; return c.toDataURL(); };
   for (const t of TOWER_TYPES) ICON[t] = mk(() => { X.translate(48, 76); X.scale(1.25, 1.25); drawTower({ type: t, x: 0, y: 0, dmg: 0, spd: 0, mods: {}, stun: 0, flash: 0, slot: 0, aim: 0, cd: 1 }, 0, 0.5); });
   for (const t of GRUNT_TYPES) ICON[t] = mk(() => {
-    const sc = { knight: 2.6, rogue: 2.6, cavalry: 2, gargoyle: 2.3, bats: 3.6, dragon: 1.25 }[t];
+    const sc = { knight: 2.6, rogue: 2.6, cavalry: 2, gargoyle: 2.3, bats: 3.6, dragon: 1.25, ram: 1.8, priest: 2.6, sapper: 2.8 }[t];
     X.translate(t === 'dragon' ? 52 : 46, t === 'dragon' ? 70 : 72); X.scale(sc, sc); sprite(t, 0.3, 0, 0, false);
   });
 }
@@ -440,9 +485,9 @@ function towersHTML(S) {
   }
   const tw = S.towers[sel];
   if (!tw) return `<div class="sm" style="margin:0 2px 8px">Empty pad — choose a tower to build</div><div class="grid3">${TOWER_TYPES.map(t => { const d = TOW[t], lk = !S.ars.towers.has(t); return `
-    <div class="card ${lk ? 'lock' : ''}" ${lk ? 'data-lock="Unlock in the Armory"' : ''}><div class="row"><img class="ic" src="${ICON[t]}" alt=""><div><h4>${d.short}</h4><span class="chip ${d.air ? 'air' : 'gnd'}">${d.air ? 'Air + Ground' : 'Ground only'}</span></div></div>
+    <div class="card ${lk ? 'lock' : ''}" ${lk ? 'data-lock="Unlock in the Armory"' : ''}><div class="row"><img class="ic" src="${ICON[t]}" alt=""><div><h4>${d.short}</h4><span class="chip ${d.air ? 'air' : 'gnd'}">${d.support ? 'Support' : d.air ? 'Air + Ground' : 'Ground only'}</span></div></div>
     <div class="sm">${d.desc}</div>
-    <div class="sm">DMG ${d.dmg} · ${(1 / d.rate).toFixed(1)} atk/s · Range ${d.range}${d.splash ? ' · Splash ' + d.splash : ''}${d.bounce ? ' · Bounce ' + d.bounce : ''}</div>
+    <div class="sm">${d.support ? `Aura ${d.aura} · +15% tower speed · reveal ${d.reveal}` : `DMG ${d.dmg} · ${(1 / d.rate).toFixed(1)} atk/s · Range ${d.range}${d.splash ? ' · Splash ' + d.splash : ''}${d.bounce ? ' · Bounce ' + d.bounce : ''}${d.pierce ? ' · Pierce ' + d.pierce : ''}`}</div>
     <div class="sm">Mods: ${d.mods.map(m => BAL.mods[m].name).join(', ')}</div>
     <button class="btn go" data-act="build:${t}" ${S.coins < d.cost || lk ? 'disabled' : ''}>${coinH(d.cost)}<small>Build</small></button></div>`; }).join('')}</div>`;
   const d = TOW[tw.type], st = towerStats(tw), U = BAL.towerUp;
@@ -453,14 +498,14 @@ function towersHTML(S) {
     if (!S.ars.mods.has(tw.type + '.' + m)) return `<button class="btn" disabled><b>${M.name}</b><small>${M.info(0, tw.type)}</small><small>Locked · Armory</small></button>`;
     return `<button class="btn" data-act="mod:${m}" ${c == null || S.coins < c ? 'disabled' : ''} style="border-color:${lv ? MODCOL[m] : ''}"><b>${M.name} <span class="lv">${lv}/3</span></b><small>${lv >= 3 ? info : (lv ? 'next: ' : '') + M.info(lv, tw.type)}</small>${lv >= 3 ? '<small>MAX</small>' : full ? '<small>2 mods max</small>' : coinH(c)}</button>`;
   }).join('');
-  const extra = [d.armorBonus ? `+${pct(d.armorBonus - 1)}% vs armored` : '', st.splash ? `Splash ${st.splash}` : '', st.bounce ? `Bounce ${st.bounce}` : '', st.shots > 1 ? `${st.shots} targets` : ''].filter(Boolean).join(' · ');
+  const extra = [d.armorBonus ? `+${pct(d.armorBonus - 1)}% vs armored` : '', d.flyBonus ? `+${pct(d.flyBonus - 1)}% vs flyers` : '', st.splash ? `Splash ${st.splash}` : '', st.bounce ? `Bounce ${st.bounce}` : '', st.shots > 1 ? `${st.shots} targets` : '', st.pierce ? `Pierces ${st.pierce}` : '', tw.aura && (tw.aura.spd || tw.aura.dmg || tw.aura.rng) ? 'Bell aura' : ''].filter(Boolean).join(' · ');
   return `<div class="row" style="margin-bottom:8px"><img class="ic" src="${ICON[tw.type]}" alt=""><div style="flex:1"><h4 style="margin:0;font:900 17px Cinzel,serif;color:var(--gold2)">${d.name}</h4>
-    <div class="sm">DMG ${st.dmg.toFixed(1)} · ${(1 / st.rate).toFixed(2)} atk/s · Range ${st.range} · ${d.air ? 'Air + Ground' : 'Ground only'}${extra ? ' · ' + extra : ''}</div></div>
+    <div class="sm">${d.support ? `Aura radius ${st.auraR} · towers inside +${pct(st.auraSpd)}% speed · reveals Rogues within ${d.reveal}` : `DMG ${st.dmg.toFixed(1)} · ${(1 / st.rate).toFixed(2)} atk/s · Range ${st.range} · ${d.air ? 'Air + Ground' : 'Ground only'}${extra ? ' · ' + extra : ''}`}</div></div>
     <button class="btn" data-act="sell" style="min-width:86px"><small>Sell</small>${coinH('+' + Math.floor(tw.invested * BAL.sellRefund))}</button></div>
-  <div class="grid3" style="grid-template-columns:1fr 1fr;margin-bottom:8px">${upB('dmg', 'Damage', `+${pct(U.dmgPer)}% damage`)}${upB('spd', 'Attack speed', `+${pct(U.spdPer)}% attack rate`)}</div>
+  <div class="grid3" style="grid-template-columns:1fr 1fr;margin-bottom:8px">${d.support ? upB('dmg', 'Aura power', `+${pct(BAL.bellUp.spdPer)}% tower speed`) + upB('spd', 'Aura radius', `+${BAL.bellUp.radPer} radius`) : upB('dmg', 'Damage', `+${pct(U.dmgPer)}% damage`) + upB('spd', 'Attack speed', `+${pct(U.spdPer)}% attack rate`)}</div>
   <div class="sm" style="margin:0 2px 4px">Modifiers — pick 2 of these 3</div><div class="mods">${mods}</div>
-  <div class="sm" style="margin:8px 2px 4px">Targeting</div>
-  <div class="seg">${TARGET_MODES.map(m => `<button class="btn ${tw.target === m ? 'on' : ''}" data-act="tgt:${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</div>`;
+  ${d.support ? '' : `<div class="sm" style="margin:8px 2px 4px">Targeting</div>`}
+  ${d.support ? '' : `<div class="seg">${TARGET_MODES.map(m => `<button class="btn ${tw.target === m ? 'on' : ''}" data-act="tgt:${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</div>`}`;
 }
 
 function armyHTML(S) {
@@ -552,7 +597,7 @@ function renderRbar() {
     const mods = TOW[tw.type].mods.map(m => { const lv = tw.mods[m], c = modCost(tw, m, S), owned = S.ars.mods.has(tw.type + '.' + m);
       const why = !owned ? 'Locked' : lv >= 3 ? 'MAX' : lv === 0 && modCount(tw) >= BAL.maxModsPerTower ? '2 max' : c;
       return `<button class="rb" data-act="xmod:${m}" ${!owned || c == null || c > usable ? 'disabled' : ''} style="${lv ? `border-color:${MODCOL[m]}` : ''}"><span>${BAL.mods[m].name} <span class="lv">${lv}/3</span></span><small>${why}</small></button>`; }).join('');
-    el.innerHTML = `<div class="lbl"><b>${TOW[tw.type].short}</b>Usable <span style="color:var(--gold2)">${usable}</span><br><span style="color:var(--mute)">upgrade only</span></div>` + up('dmg', 'Damage') + up('spd', 'Speed') + mods + `<button class="x" data-act="xclose" aria-label="Close tower upgrades">✕</button>`;
+    el.innerHTML = `<div class="lbl"><b>${TOW[tw.type].short}</b>Usable <span style="color:var(--gold2)">${usable}</span><br><span style="color:var(--mute)">upgrade only</span></div>` + (TOW[tw.type].support ? up('dmg', 'Aura') + up('spd', 'Radius') : up('dmg', 'Damage') + up('spd', 'Speed')) + mods + `<button class="x" data-act="xclose" aria-label="Close tower upgrades">✕</button>`;
     return;
   }
   const types = GRUNT_TYPES.filter(t => S.ars.grunts.has(t));
