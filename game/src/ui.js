@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id);
 const stage = $('stage'), fit = $('fit'), cv = $('cv'), ctx = cv.getContext('2d');
 let X = ctx;                       // current drawing context
-const LH = 560; let LW = 1212, SC = 1, DPR = 1;
+let LH = 560, LW = 1212, SC = 1, DPR = 1;
 const R = [{}, {}];
 let B = null, paused = false, speed = 1, tab = 'towers', sel = null, selExec = null, bgCache = [null, null];
 let frozenMsg = 0, shake = [0, 0], overShown = false;
@@ -24,11 +24,19 @@ try { const p = JSON.parse(localStorage.getItem('gtd_prog') || 'null'); if (p &&
 for (const id of META.starter) if (!prog.owned.includes(id)) prog.owned.push(id);
 const saveProg = () => { try { localStorage.setItem('gtd_prog', JSON.stringify(prog)); } catch (e) {} };
 const owns = id => prog.owned.includes(id);
+// a stage is playable only after the previous stage has been WON (a draw or loss does not count)
+const stagePlayable = i => i === 0 || (i > 0 && i < STAGES.length && (prog.wins[i - 1] || 0) > 0);
 let menuTab = 'camp', confirmId = null, confirmT = 0;
+// the first playable stage not yet won (or the last stage when everything is won)
+const nextStage = () => { for (let i = 0; i < STAGES.length; i++) if (stagePlayable(i) && !prog.wins[i]) return i; return STAGES.length - 1; };
+// open on the chapter that holds the furthest playable stage
+let menuChapter = (() => { let i = 0; while (i + 1 < STAGES.length && stagePlayable(i + 1)) i++; return chapterOf(i); })();
 
 // ------------------------------------------------------------ layout (landscape, scaled logical stage)
+const RBAR_H = 62;
 function layout() {
   const vw = fit.clientWidth || innerWidth, vh = fit.clientHeight || innerHeight;
+  LH = vh / vw < 0.52 ? 480 : 560;   // wide phones get a shorter logical stage, so text and buttons draw ~15% larger
   LW = Math.round(Math.max(1000, Math.min(1300, LH * vw / vh)));
   SC = Math.min(vw / LW, vh / LH);
   DPR = Math.min(window.devicePixelRatio || 1, 2.5);
@@ -38,10 +46,12 @@ function layout() {
   cv.style.width = LW + 'px'; cv.style.height = LH + 'px';
   const top = 58, pad = 8, rw = (LW - pad * 3) / 2, rh = LH - top - pad;
   for (let i = 0; i < 2; i++) {
-    const r = R[i]; r.x = pad + i * (rw + pad); r.y = top; r.w = rw; r.h = rh;
-    r.s = Math.min(rw / DW, rh / DH); r.ox = r.x + (rw - DW * r.s) / 2; r.oy = r.y + (rh - DH * r.s) / 2;
+    const h = i === 1 ? rh - RBAR_H - 6 : rh;   // the enemy realm leaves room under it for the Reinforce bar
+    const r = R[i]; r.x = pad + i * (rw + pad); r.y = top; r.w = rw; r.h = h;
+    r.s = Math.min(rw / DW, h / DH); r.ox = r.x + (rw - DW * r.s) / 2; r.oy = r.y + (h - DH * r.s) / 2;
   }
-  const p = $('panel').style; p.left = R[1].x + 'px'; p.top = R[1].y + 'px'; p.width = R[1].w + 'px'; p.height = R[1].h + 'px';
+  const p = $('panel').style; p.left = R[1].x + 'px'; p.top = R[1].y + 'px'; p.width = R[1].w + 'px'; p.height = rh + 'px';
+  const rb = $('rbar').style; rb.left = R[1].x + 'px'; rb.width = R[1].w + 'px'; rb.top = (R[1].y + R[1].h + 6) + 'px'; rb.height = RBAR_H + 'px';
   bgCache = [null, null];
 }
 addEventListener('resize', layout);
@@ -385,10 +395,11 @@ const fmt = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':
 const setT = (id, v) => { const e = $(id); if (e.textContent !== String(v)) e.textContent = v; };
 function updateHud() {
   const [P, E] = B.sides;
-  setT('coins', P.coins); setT('ecoins', E.coins); setT('inc', B.phase === 'prep' ? `+${P.income}/round` : '');
+  setT('coins', P.coins); setT('inc', B.phase === 'prep' ? `+${P.income}/round` : B.phase === 'exec' ? `usable ${Math.min(P.execBudget, P.coins)}` : '');
   setT('hp0t', `${P.hp}/${P.maxHp}`); setT('hp1t', `${E.hp}/${E.maxHp}`);
   $('hp0').style.width = (100 * P.hp / P.maxHp) + '%'; $('hp1').style.width = (100 * E.hp / E.maxHp) + '%';
-  setT('rnd', `ROUND ${B.round} · ${B.st.name.toUpperCase()}`);
+  const fv = BAL.fervor(B.round);
+  setT('rnd', `ROUND ${B.round} · ${stageLabel(B.stageIdx)} ${B.st.name.toUpperCase()}${B.round > 30 ? ' · SUDDEN DEATH' : fv > 1 ? ` · GRUNT HP ×${fv.toFixed(1)}` : ''}`);
   const ph = $('phase'), prep = B.phase === 'prep';
   setT('phase', prep ? 'PREPARATION' : B.phase === 'exec' ? 'EXECUTION' : 'BATTLE OVER');
   ph.className = prep ? 'prep' : 'exec';
@@ -396,10 +407,14 @@ function updateHud() {
   $('clock').classList.toggle('low', B.timer < 6 && B.phase !== 'over');
   if (prep) {
     const idle = !P.bought.length;
-    setT('readyT', idle ? `No summons: enemy +${BAL.idlePenalty(B.round)}` : fmt(B.timer));
+    setT('readyT', idle ? `Summon or enemy +${BAL.idlePenalty(B.round)}` : fmt(B.timer));
+    const la = P.lastArmy, lc = la.reduce((a, t) => a + summonCost(P, t), 0);
+    $('bRepeat').disabled = !la.length || P.coins < (la.length ? summonCost(P, la[0]) : 1);
+    setT('repT', la.length ? `${la.length} grunts · ${lc}` : 'nothing yet');
     $('bReady').classList.toggle('warn', idle);
   }
   setT('bSpeed', speed + 'x');
+  renderRbar();
 }
 
 // ------------------------------------------------------------ command panel
@@ -420,7 +435,7 @@ function renderPanel() {
 function towersHTML(S) {
   if (sel == null) {
     const built = S.towers.map((t, j) => t ? j : -1).filter(j => j >= 0);
-    return `<div class="tip"><b>Tap a stone pad</b> on your realm to build or upgrade a tower.<br><b>Tap your castle</b> to open the Barracks and summon grunts.<br>Enemy grunts still standing on your realm are frozen in ice until the next Execution.<br><b>Summon every round:</b> each grunt pays ${pct(BAL.summonBounty)}% of its price back when it marches out. Skip summoning and the enemy gets +${BAL.idlePenalty(B.round)} coins.</div>` +
+    return `<div class="tip"><b>1.</b> Tap a <b>stone pad</b> to build a tower, or a tower to upgrade it.<br><b>2.</b> Tap your <b>castle</b> to summon grunts. Summon every round or the enemy gets +${BAL.idlePenalty(B.round)}.<br><b>3.</b> Press <b>Ready</b>. In Execution you can still reinforce and upgrade towers.</div><button class="btn" data-act="help" style="width:100%;margin:4px 0 6px">How to play</button>` +
       (built.length ? `<div class="sm" style="margin:6px 2px">Your towers</div><div class="grid3">${built.map(j => { const t = S.towers[j]; return `<button class="btn" data-act="sel:${j}"><img src="${ICON[t.type]}" width="40" height="40" alt=""><small>${TOW[t.type].short} · Lv ${t.dmg + t.spd}</small></button>`; }).join('')}</div>` : '');
   }
   const tw = S.towers[sel];
@@ -456,9 +471,9 @@ function armyHTML(S) {
       const c = gruntUpCost(S, t, k), max = k === 'ct' && t === 'dragon' ? 1 : BAL.gruntUp[k].maxLv; return `<button class="btn" data-act="gup:${t}:${k}" ${c == null || S.coins < c || locked ? 'disabled' : ''}><span>${label} <span class="lv">${u[k]}/${max}</span></span>${c == null ? '<small>MAX</small>' : coinH(c)}</button>`; };
     const sp = u.sp ? `${g.sp}: ${g.spInfo(u.sp - 1)}` : `${g.sp} Lv1: ${g.spInfo(0)}`;
     return `<div class="card ${locked ? 'lock' : ''}" ${armLock ? 'data-lock="Unlock in the Armory"' : locked ? `data-lock="Unlocks in round ${g.unlock}"` : ''}>
-      <div class="row"><img src="${ICON[t]}" width="38" height="38" alt=""><div style="flex:1"><h4>${g.name}${st.count > 1 ? ' ×' + st.count : ''}</h4><div class="sm"><span style="color:${g.fly ? '#8fc2ff' : '#e8c48a'}">${g.fly ? 'Flying' : 'Ground'}</span>${g.armored ? ' · Armored' : ''} · ${g.dmg} dmg</div></div></div>
-      <div class="stat">HP ${st.hp} · Speed ${st.spd}${GRU[t].weakTo ? ' · Weak to Mage' : ''}<br>${sp}</div>
-      <button class="btn go" data-act="sum:${t}" ${locked || S.coins < cost ? 'disabled' : ''}>${coinH(cost)}<small>Summon · +${Math.round(cost * BAL.summonBounty)} back${bought ? ` · ${bought} bought` : ''}</small></button>
+      <div class="row"><img src="${ICON[t]}" width="38" height="38" alt=""><div style="flex:1"><h4>${g.name}${st.count > 1 ? ' ×' + st.count : ''}</h4><div class="sm"><span style="color:${g.fly ? '#8fc2ff' : '#e8c48a'}">${g.fly ? 'Flying' : 'Ground'}</span>${g.armored ? ' · Armor' : ''}</div></div></div>
+      <div class="stat">HP ${st.hp} · Spd ${st.spd} · ${g.dmg} dmg${GRU[t].weakTo ? ' · weak to Mage' : ''}<span class="spl" title="${sp}">${sp}</span></div>
+      <button class="btn go" data-act="sum:${t}" ${locked || S.coins < cost ? 'disabled' : ''}>${coinH(cost)}<small>Summon${bought ? ` · ${bought} queued` : ` · +${Math.round(cost * BAL.summonBounty)} back`}</small></button>
       <div class="ups">${upB('hp', 'HP')}${upB('sp', 'Skill')}${upB('ct', 'Count')}</div></div>`;
   }).join('')}</div>`;
 }
@@ -467,7 +482,7 @@ function scoutHTML() {
   const E = B.sides[1], cnt = {}; for (const t of E.lastArmy) cnt[t] = (cnt[t] || 0) + 1;
   const tw = {}; for (const t of E.towers) if (t) tw[t.type] = (tw[t.type] || 0) + 1;
   const mine = B.grunts.filter(g => g.map === 1).length, theirs = B.grunts.filter(g => g.map === 0).length;
-  const C = STRATS[B.st.strat] || STRATS.balanced;
+  const C = cmdOf(B.st);
   return `<div class="scout"><canvas id="scv"></canvas><div style="flex:1;display:flex;flex-direction:column;gap:8px">
     <div><div class="sm">Enemy commander</div><b style="font:900 17px Cinzel,serif;color:var(--gold2)">${C.name}</b><div class="sm">${C.desc}</div></div>
     <div><div class="sm">Enemy castle</div><b style="font-size:20px;color:#ff8a73">${E.hp}/${E.maxHp}</b></div>
@@ -493,13 +508,14 @@ function renderLine() {
   for (const u of S.line) { const l = groups[groups.length - 1]; if (l && l.order === u.order) l.n++; else groups.push({ order: u.order, type: u.type, n: 1, fresh: u.fresh }); }
   const sl = $('line').scrollLeft;
   $('line').innerHTML = `<div class="lbl">Spawn<br>order</div>` + (groups.length ? groups.slice(0, 80).map(g => `<button class="lu ${g.fresh ? '' : 'old'}" ${g.fresh ? `data-act="cancel:${g.order}" aria-label="Cancel ${GRU[g.type].name}"` : `aria-label="${GRU[g.type].name} carried over"`}><img src="${ICON[g.type]}" alt="">${g.n > 1 ? `<span class="n">×${g.n}</span>` : ''}${g.fresh ? '<span class="x">×</span>' : ''}</button>`).join('') + (groups.length > 80 ? `<div class="lbl">+${groups.length - 80} more</div>` : '')
-    : `<div class="lbl">Empty — tap your castle to summon. Grunts march one at a time, in order bought.</div>`);
+    : `<div class="lbl">Empty · tap your castle to summon</div>`);
   $('line').scrollLeft = sl;
 }
 
 $('panel').addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled || !B || B.phase !== 'prep') return;
   const [a, p1, p2] = b.dataset.act.split(':');
+  if (a === 'help') { $('help').hidden = false; return; }
   if (a === 'tab') tab = p1;
   else if (a === 'sel') { sel = +p1; tab = 'towers'; }
   else if (a === 'build') actBuild(B, 0, sel, p1);
@@ -513,7 +529,50 @@ $('panel').addEventListener('click', e => {
   renderPanel();
   if (a === 'sum') { const l = $('line'); l.scrollLeft = l.scrollWidth; }
 });
+// repeat last round's army (Preparation + Reinforcements) in the same order, as far as coins allow
+$('bRepeat').addEventListener('click', () => {
+  if (!B || B.phase !== 'prep') return;
+  for (const t of B.sides[0].lastArmy.slice()) if (!actSummon(B, 0, t)) break;
+  renderPanel(); const l = $('line'); l.scrollLeft = l.scrollWidth;
+});
 $('bReady').addEventListener('click', () => { if (B && B.phase === 'prep') { startExec(B); sel = null; } });
+
+// ------------------------------------------------------------ Reinforce bar (summon during Execution)
+let rbarKey = '';
+function renderRbar() {
+  const el = $('rbar');
+  if (!B || B.phase !== 'exec') { if (!el.hidden) { el.hidden = true; rbarKey = ''; } return; }
+  const S = B.sides[0], open = canReinforce(B), usable = Math.min(S.execBudget, S.coins);
+  const tw = selExec && selExec.i === 0 ? S.towers[selExec.j] : null;
+  if (tw) {   // tower upgrade mode: tap one of your towers during Execution
+    const key = ['T', selExec.j, usable, tw.dmg, tw.spd, ...MOD_TYPES.map(m => tw.mods[m])].join('|');
+    el.hidden = false; if (key === rbarKey) return; rbarKey = key;
+    const up = (k, label) => { const c = towerUpCost(tw, k);
+      return `<button class="rb" data-act="xup:${k}" ${c == null || c > usable ? 'disabled' : ''}><span>${label} <span class="lv">${tw[k]}/${BAL.towerUp.maxLv}</span></span>${c == null ? '<small>MAX</small>' : `<small>${c}</small>`}</button>`; };
+    const mods = TOW[tw.type].mods.map(m => { const lv = tw.mods[m], c = modCost(tw, m, S), owned = S.ars.mods.has(tw.type + '.' + m);
+      const why = !owned ? 'Locked' : lv >= 3 ? 'MAX' : lv === 0 && modCount(tw) >= BAL.maxModsPerTower ? '2 max' : c;
+      return `<button class="rb" data-act="xmod:${m}" ${!owned || c == null || c > usable ? 'disabled' : ''} style="${lv ? `border-color:${MODCOL[m]}` : ''}"><span>${BAL.mods[m].name} <span class="lv">${lv}/3</span></span><small>${why}</small></button>`; }).join('');
+    el.innerHTML = `<div class="lbl"><b>${TOW[tw.type].short}</b>Usable <span style="color:var(--gold2)">${usable}</span><br><span style="color:var(--mute)">upgrade only</span></div>` + up('dmg', 'Damage') + up('spd', 'Speed') + mods + `<button class="x" data-act="xclose" aria-label="Close tower upgrades">✕</button>`;
+    return;
+  }
+  const types = GRUNT_TYPES.filter(t => S.ars.grunts.has(t));
+  const key = [open, usable, B.round, ...types.map(t => summonCost(S, t) + (gruntLocked(B, t, 0) ? 'L' : ''))].join('|');
+  el.hidden = false;
+  if (key === rbarKey) return;
+  rbarKey = key;
+  el.innerHTML = `<div class="lbl ${open ? '' : 'shut'}"><b>${open ? 'Reinforce' : 'Summons closed'}</b>${open ? `Usable <span style="color:var(--gold2)">${usable}</span><br><span style="color:var(--mute)">closes at 0:${String(BAL.reinforceCutoff).padStart(2, '0')}</span>` : 'Tap a tower<br>to upgrade it'}</div>` +
+    types.map(t => { const c = summonCost(S, t), lk = gruntLocked(B, t, 0);
+      return `<button class="rb row" data-act="xsum:${t}" ${!open || lk || c > usable ? 'disabled' : ''} aria-label="Summon ${GRU[t].name} for ${c} coins"><img src="${ICON[t]}" alt=""><span>${c}</span></button>`; }).join('');
+}
+$('rbar').addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b || b.disabled || !B || paused) return;
+  const [a, p1] = b.dataset.act.split(':');
+  if (a === 'xclose') selExec = null;
+  else if (a === 'xsum') actSummon(B, 0, p1);
+  else if (selExec && selExec.i === 0 && a === 'xup') actTowerUp(B, 0, selExec.j, p1);
+  else if (selExec && selExec.i === 0 && a === 'xmod') actMod(B, 0, selExec.j, p1);
+  rbarKey = ''; renderRbar();
+});
 
 // ------------------------------------------------------------ map taps
 cv.addEventListener('pointerdown', e => {
@@ -547,7 +606,7 @@ function handleEvents() {
       toast(`Round ${ev.round} · Preparation`, frozenMsg ? `${frozenMsg} grunts frozen — they resume next Execution · +${B.sides[0].income} coins` : `+${B.sides[0].income} coins for both sides`);
       frozenMsg = 0; selExec = null; renderPanel();
     }
-    else if (ev.type === 'exec') { toast('Execution!', 'Grunts march, towers fire'); renderPanel(); }
+    else if (ev.type === 'exec') { toast('Execution!', 'Summon from the bar · tap your towers to upgrade'); renderPanel(); }
     else if (ev.type === 'baseHit') shake[ev.side] = 0.35;
     else if (ev.type === 'idle') toast(ev.side === 0 ? 'No summons this round!' : 'Enemy summoned nothing!', ev.side === 0 ? `Idle army penalty: enemy gains +${ev.bonus} coins` : `Idle army bounty: you gain +${ev.bonus} coins`);
     else if (ev.type === 'over') { renderPanel(); setTimeout(showOver, 1300); }
@@ -565,22 +624,23 @@ function showOver() {
   $('overT').textContent = win ? 'Victory!' : B.winner === -1 ? 'Draw' : 'Defeat';
   $('overT').style.color = win ? 'var(--gold2)' : '#ff8a73';
   $('overP').innerHTML = '';
-  $('overP').append(`${B.st.name} · ${B.round} round${B.round === 1 ? "" : "s"} · Your castle ${P.hp}/${P.maxHp} · Enemy grunts slain ${P.kills}`);
+  $('overP').append(`${stageLabel(B.stageIdx)} ${B.st.name} · ${B.round} round${B.round === 1 ? "" : "s"} · Your castle ${P.hp}/${P.maxHp} · Enemy grunts slain ${P.kills}`);
   const rw = document.createElement('b'); rw.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:8px;margin-top:10px;font-size:22px;color:var(--gold2)';
   rw.innerHTML = `<i class="ing"></i>+${reward} Gold Ingots${first ? ' <small style="font-size:13px;color:var(--parch)">(first clear ×2)</small>' : ''}`;
   $('overP').append(rw);
   const next = win && B.stageIdx + 1 < STAGES.length;
-  $('overB').innerHTML = (next ? `<button class="btn go" data-act="next">Next stage</button>` : '') + `<button class="btn ${next ? '' : 'go'}" data-act="restart">${win ? 'Play again' : 'Retry'}</button><button class="btn" data-act="quit">Stage map</button>`;
+  $('overB').innerHTML = (next ? `<button class="btn go" data-act="next">${chapterOf(B.stageIdx + 1) !== chapterOf(B.stageIdx) ? `Chapter ${chapterOf(B.stageIdx + 1) + 1}: ${CHAPTERS[chapterOf(B.stageIdx + 1)].name}` : 'Next stage'}</button>` : '') + `<button class="btn ${next ? '' : 'go'}" data-act="restart">${win ? 'Play again' : 'Retry'}</button><button class="btn" data-act="quit">Stage map</button>`;
   $('over').hidden = false;
 }
 
 function startBattle(i) {
+  if (!stagePlayable(i)) { showMenu(); return; }
   B = newBattle(i, { arsenal: [makeArsenal(prog.owned), enemyArsenal(i)] }); sel = null; selExec = null; tab = 'towers'; speed = 1; paused = false; overShown = false; bgCache = [null, null]; shake = [0, 0];
   B.events.length = 0;
   for (const id of ['menu', 'over', 'pause']) $(id).hidden = true;
   $('hud').hidden = false;
-  const C = STRATS[B.st.strat] || STRATS.balanced;
-  toast(`Stage ${i + 1} · vs ${C.name}`, C.desc);
+  const C = cmdOf(B.st); menuChapter = chapterOf(i);
+  toast(`Stage ${stageLabel(i)} · vs ${C.name}`, C.desc);
   renderPanel();
 }
 function goFull() {
@@ -630,15 +690,23 @@ function buyItem(id) {
 }
 
 function showMenu() {
-  B = null; paused = false; $('hud').hidden = true; $('panel').hidden = true; $('over').hidden = true; $('pause').hidden = true; $('menu').hidden = false;
+  B = null; $('rbar').hidden = true; rbarKey = ''; paused = false; $('hud').hidden = true; $('panel').hidden = true; $('over').hidden = true; $('pause').hidden = true; $('menu').hidden = false;
   $('ingots').textContent = prog.ingots;
   $('mtCamp').classList.toggle('on', menuTab === 'camp'); $('mtArm').classList.toggle('on', menuTab === 'arm');
   $('mCamp').hidden = menuTab !== 'camp'; $('mArm').hidden = menuTab !== 'arm';
   if (menuTab === 'arm') { renderArmory(); return; }
+  // chapter tabs: a chapter opens when its first stage is playable (stage 10 of the previous chapter won)
+  $('chaps').innerHTML = CHAPTERS.map((ch, c) => { const open = stagePlayable(c * 10), won = Array.from({ length: 10 }, (_, k) => prog.wins[c * 10 + k] ? 1 : 0).reduce((a, b) => a + b, 0);
+    return `<button class="${c === menuChapter ? 'on' : ''} ${open ? '' : 'locked'}" data-act="chap:${c}"><b>${c + 1}. ${ch.name}</b><small>${open ? `${won}/10 won` : 'Locked'}</small></button>`; }).join('');
+  $('chdesc').textContent = stagePlayable(menuChapter * 10) ? CHAPTERS[menuChapter].desc : `Locked · win stage ${menuChapter}-10 to open Chapter ${menuChapter + 1}.`;
+  const nextI = nextStage();
+  $('bCont').innerHTML = `▶ ${prog.wins[nextI] ? 'Play' : 'Continue'} <small>${stageLabel(nextI)} ${STAGES[nextI].name} · vs ${cmdOf(STAGES[nextI]).name}</small>`;
+  $('bCont').dataset.act = 'play:' + nextI;
   const wrap = $('stages'); wrap.innerHTML = '';
   STAGES.forEach((st, i) => {
-    const locked = i + 1 > prog.unlocked;
-    const b = document.createElement('button'); b.className = 'stg' + (locked ? ' locked' : ''); if (!locked) b.dataset.act = 'play:' + i;
+    if (chapterOf(i) !== menuChapter) return;
+    const locked = !stagePlayable(i);
+    const b = document.createElement('button'); b.className = 'stg' + (locked ? ' locked' : '') + (i === nextI ? ' next' : ''); if (!locked) b.dataset.act = 'play:' + i;
     const c = document.createElement('canvas'); const k = 0.3 * DPR; c.width = Math.round(DW * k); c.height = Math.round(DH * k);
     const map = buildMap(st, false), bg = makeBg(st, map, k, i * 31 + 3);
     const g = c.getContext('2d'); g.drawImage(bg, 0, 0);
@@ -646,11 +714,11 @@ function showMenu() {
     map.slots.forEach(p => drawSlot(p, false)); map.lanes.forEach(L => drawSummon(L.pts[0], 0, 1)); drawCastle(map.base.x, map.base.y, 0, 1, 0, 0);
     X = prev;
     const h = document.createElement('div');
-    const dots = Array.from({ length: 10 }, (_, d) => `<i class="${d <= i ? 'on' : ''}"></i>`).join('');
-    const C = STRATS[st.strat] || STRATS.balanced, nc = new Set(map.lanes.map(l => l.pts[0].x + ',' + l.pts[0].y)).size;
-    h.innerHTML = `<h3>${i + 1}. ${st.name}</h3><div class="diff" aria-label="Difficulty ${i + 1} of 10">${dots}</div>
+    const dots = Array.from({ length: 10 }, (_, d) => `<i class="${d <= i % 10 ? 'on' : ''}"></i>`).join('');
+    const C = cmdOf(st), nc = new Set(map.lanes.map(l => l.pts[0].x + ',' + l.pts[0].y)).size;
+    h.innerHTML = `<h3>${stageLabel(i)} ${st.name}</h3><div class="diff" aria-label="Difficulty ${i % 10 + 1} of 10 in this chapter">${dots}</div>
       <div class="sm"><b style="color:#ff8a73">${C.name}</b> · Castle ${st.enemyHp || BAL.baseHp}</div>
-      <div class="sm">${map.slots.length} slots · ${nc} circle${nc > 1 ? 's' : ''} · ${locked ? 'Locked' : (prog.wins[i] ? `Won ${prog.wins[i]}×` : 'Ready')}</div>
+      <div class="sm">${map.slots.length} slots · ${nc} circle${nc > 1 ? 's' : ''} · ${locked ? `<span class="st lk">Locked · win ${stageLabel(i - 1)} first</span>` : prog.wins[i] ? `<span class="st won">✓ Won ${prog.wins[i]}×</span>` : `<span class="st nx">▶ Next battle</span>`}</div>
       <div class="sm" style="display:flex;align-items:center;gap:4px;color:var(--gold2)"><i class="ing" style="width:14px;height:9px"></i>Win: ${META.winReward(i) * (prog.wins[i] ? 1 : META.firstClearMult)}${prog.wins[i] ? '' : ' (first clear)'}</div>`;
     b.append(c, h); wrap.append(b);
   });
@@ -661,6 +729,9 @@ document.addEventListener('click', e => {
   const [a, p] = b.dataset.act.split(':');
   if (a === 'play') { goFull(); startBattle(+p); }
   else if (a === 'mtab') { menuTab = p; confirmId = null; showMenu(); }
+  else if (a === 'chap') { menuChapter = +p; showMenu(); }
+  else if (a === 'help') $('help').hidden = false;
+  else if (a === 'helpclose') $('help').hidden = true;
   else if (a === 'buy') buyItem(b.dataset.id);
   else if (a === 'reset') {
     if (confirmId !== '__reset' || performance.now() - confirmT > 3000) { confirmId = '__reset'; confirmT = performance.now(); renderArmory(); return; }
@@ -701,6 +772,7 @@ requestAnimationFrame(frame);
 // hooks for the Android app wrapper (back button, app going to background)
 window.__gtdPause = () => { if (B && B.phase !== 'over' && !paused) $('bPause').click(); };
 window.__gtdBack = () => {
+  if (!$('help').hidden) { $('help').hidden = true; return 'handled'; }
   if (!$('pause').hidden) { paused = false; $('pause').hidden = true; return 'handled'; }
   if (B && B.phase !== 'over') { $('bPause').click(); return 'handled'; }
   if (B) { showMenu(); return 'handled'; }

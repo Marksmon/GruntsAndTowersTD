@@ -17,6 +17,7 @@ const BAL = {
   sellRefund: 0.6,
   maxModsPerTower: 2,
   maxRounds: 40,
+  reinforceCutoff: 10,  // Execution summons close when this many seconds are left
 
   towers: {
     archer:   { name: 'Archer Tower', short: 'Archer',   cost: 50, dmg: 9,  rate: 0.6,  range: 150, air: true,  ground: true, splash: 0,  bounce: 0, upMult: 1.0,
@@ -81,47 +82,156 @@ const STRATS = {
                 pulse: r => r % 3 === 0, units: { knight: 2, cavalry: 2, gargoyle: 1.5, dragon: 1.5 }, upg: ['hp', 'ct'], towers: { catapult: 1.5, mage: 1.5, archer: 1 } },
   warlord:    { name: 'Warlord', desc: 'Alternates armored ground waves and flying waves every round.', off: () => 0.55,
                 units: r => r % 2 ? { knight: 2, cavalry: 3 } : { gargoyle: 3, bats: 2 }, upg: ['hp', 'sp'], towers: { archer: 1.5, mage: 1.5, catapult: 1 } },
+  beast:      { name: 'Beast Lord', desc: 'Rushes with Bats and Cavalry and buys extra unit counts.', off: r => r <= 6 ? 0.7 : 0.5,
+                units: { bats: 2.5, cavalry: 2.5 }, upg: ['ct', 'hp', 'sp'], towers: { archer: 2, catapult: 1 } },
+  shadow:     { name: 'Shadow Master', desc: 'Rogue swarms backed by Bats; Archer defense.', off: () => 0.55,
+                units: { rogue: 3, bats: 1.5 }, upg: ['sp', 'ct', 'hp'], towers: { archer: 2.5, mage: 1 } },
+  stone:      { name: 'Stone Caller', desc: 'Gargoyles and Knights behind Catapults and Mages.', off: () => 0.5,
+                units: { gargoyle: 2.5, knight: 2.5 }, upg: ['hp', 'sp'], towers: { catapult: 1.5, mage: 1.5 } },
+  wyrm:       { name: 'Wyrm Mother', desc: 'Escorts Dragons with Gargoyles from round 5; Mage defense.', off: r => r < 5 ? 0.4 : 0.6,
+                units: { gargoyle: 2, dragon: 3 }, saveFor: 'dragon', upg: ['hp', 'sp'], towers: { mage: 2, archer: 1.5 } },
   strategist: { name: 'Grand Strategist', desc: 'Scouts your defense and sends whatever counters it.', off: () => 0.55, adaptive: true },
   emperor:    { name: 'Dragon Emperor', desc: 'Counters your defense and crowns every push with Dragons.', off: r => r < 5 ? 0.45 : 0.6,
                 adaptive: true, units: { dragon: 2.5 }, upg: ['hp', 'sp', 'ct'] },
 };
 
+// ---------------------------------------------------------------- CHAPTERS: 5 chapters x 10 stages (stage index = chapter * 10 + k)
+// A stage opens after the previous stage is won, so each chapter opens after the previous chapter's stage 10.
+// Difficulty is a sawtooth: each chapter opens easier than the last one ended, then climbs higher; commanders get smarter
+// chapter to chapter (thinking 0.2-0.5 in chapter 1 ... 0.6-0.9 in chapter 5; every tactic is on from chapter 2).
+const CHAPTERS = [
+  { name: 'The Borderlands', desc: 'Ten commanders test the border keeps.' },
+  { name: 'Frozen North', desc: 'Snow, ice and wolves. Every unit and tactic is now in play.' },
+  { name: 'Ashen Frontier', desc: 'Volcanic wastes where siege lords and wyrms gather.' },
+  { name: 'Shadow Wilds', desc: 'Dark woods full of stalkers, beasts and three-lane ambushes.' },
+  { name: 'Dragon Realm', desc: 'The dragons\u2019 home. The sharpest commanders of all.' },
+];
+const chapterOf = i => Math.floor(i / 10);
+const stageLabel = i => `${chapterOf(i) + 1}-${(i % 10) + 1}`;
+const cmdOf = st => { const C = STRATS[st.strat] || STRATS.balanced; return { name: st.cmd || C.name, desc: st.cmdDesc || C.desc }; };
+
 // ---------------------------------------------------------------- STAGES (player map; enemy map is mirrored)
-// Enemy grunts and towers use exactly the same stats as the player's. Difficulty comes from the commander's strategy (strat),
-// the enemy castle HP (enemyHp) and how well the commander thinks (ai: 0-1 — coin use, tower placement, upgrades, counters),
-// calibrated by AI-vs-AI runs so an average player's win rate falls from ~85% (stage 1) to ~30% (stage 10).
+// Enemy grunts and towers use exactly the same stats as the player's, and each stage's enemy arsenal is fixed (enemyUnlocks),
+// whatever the player owns. Commanders get smarter as the campaign goes on: "thinking" (ai: 0-1 — coin use, tower placement)
+// never drops from one stage to the next, and tactics unlock by stage number (see hasTac): stage 3+ finishes off a low castle
+// and turtles when its own is about to fall, stage 5+ upgrades its core army every round, stage 7+ commits to the strongest modifiers.
+// Castle HP (enemyHp) is then set by AI-vs-AI runs so an average player's win rate falls from ~90% (stage 1) to ~20-25% (stage 10).
 const STAGES = [
-  { name: 'Greenvale Crossing', theme: 0, strat: 'swarm', ai: 1.0, enemyHp: 25,
+  { name: 'Greenvale Crossing', theme: 0, strat: 'swarm', ai: 0.2, enemyHp: 25,
     paths: [[[560, 80], [110, 80], [110, 240], [490, 240], [490, 400], [110, 400], [110, 555], [55, 555]]],
     slots: [[180, 160], [310, 160], [440, 160], [180, 320], [310, 320], [440, 320], [230, 480], [380, 480], [560, 320], [40, 240]] },
-  { name: 'Twin Fords', theme: 1, strat: 'balanced', ai: 0.3, enemyHp: 30,
+  { name: 'Twin Fords', theme: 1, strat: 'balanced', ai: 0.25, enemyHp: 25,
     paths: [[[560, 70], [200, 70], [200, 200], [440, 200], [440, 310], [55, 310]],
             [[560, 550], [200, 550], [200, 420], [440, 420], [440, 310], [55, 310]]],
     slots: [[300, 135], [110, 135], [320, 255], [180, 255], [320, 365], [180, 365], [300, 485], [110, 485], [530, 310], [540, 200], [540, 420]] },
-  { name: 'Mirkwood Spiral', theme: 1, strat: 'ironclad', ai: 0.5, enemyHp: 20, nSlots: 12,
+  { name: 'Mirkwood Spiral', theme: 1, strat: 'ironclad', ai: 0.3, enemyHp: 10, nSlots: 12,
     paths: [[[560, 75], [80, 75], [80, 555], [480, 555], [480, 220], [230, 220], [230, 390], [330, 390]]] },
   { name: "Serpent's Coil", theme: 0, strat: 'strategist', ai: 0.3, enemyHp: 40, nSlots: 12,
     paths: [[[545, 75], [545, 560], [400, 560], [400, 75], [255, 75], [255, 560], [110, 560], [110, 330]]] },
-  { name: "Dragon's Pass", theme: 2, strat: 'dragonlord', ai: 0.25, enemyHp: 45,
+  { name: "Dragon's Pass", theme: 2, strat: 'dragonlord', ai: 0.35, enemyHp: 45,
     paths: [[[560, 60], [450, 60], [450, 130], [100, 130], [100, 300], [480, 300], [480, 470], [220, 470], [220, 570], [55, 570]],
             [[560, 200], [450, 200], [450, 130], [100, 130], [100, 300], [480, 300], [480, 470], [220, 470], [220, 570], [55, 570]]],
     slots: [[300, 74], [250, 215], [400, 215], [170, 215], [300, 385], [160, 385], [420, 385], [560, 385], [320, 540], [130, 510], [560, 130], [30, 215], [230, 390]] },
   { name: 'Stone Bridges', theme: 0, strat: 'raider', ai: 0.4, enemyHp: 50, nSlots: 12,
     paths: [[[560, 70], [250, 70], [250, 160], [470, 160], [470, 250], [150, 250], [150, 310], [55, 310]],
             [[560, 550], [250, 550], [250, 460], [470, 460], [470, 370], [150, 370], [150, 310], [55, 310]]] },
-  { name: 'Frostmere', theme: 3, strat: 'warlord', ai: 0.45, enemyHp: 55, nSlots: 13,
+  { name: 'Frostmere', theme: 3, strat: 'warlord', ai: 0.45, enemyHp: 30, nSlots: 13,
     paths: [[[560, 75], [400, 75], [400, 310], [260, 310], [260, 130], [110, 130], [110, 480], [55, 480]],
             [[560, 310], [400, 310], [260, 310], [260, 130], [110, 130], [110, 480], [55, 480]],
             [[560, 550], [400, 550], [400, 310], [260, 310], [260, 130], [110, 130], [110, 480], [55, 480]]] },
-  { name: 'Ashen Wastes', theme: 2, strat: 'siege', ai: 0.42, enemyHp: 60, nSlots: 13,
+  { name: 'Ashen Wastes', theme: 2, strat: 'siege', ai: 0.45, enemyHp: 45, nSlots: 13,
     paths: [[[560, 70], [120, 70], [120, 190], [480, 190], [480, 310], [55, 310]],
             [[560, 555], [120, 555], [120, 430], [480, 430], [480, 310], [55, 310]]] },
-  { name: "King's Road", theme: 0, strat: 'skyborne', ai: 0.5, enemyHp: 65, nSlots: 14,
+  { name: "King's Road", theme: 0, strat: 'skyborne', ai: 0.5, enemyHp: 35, nSlots: 14,
     paths: [[[560, 300], [420, 300], [420, 90], [180, 90], [180, 300], [300, 300], [300, 540], [55, 540]]] },
-  { name: "Dragon's Throne", theme: 4, strat: 'emperor', ai: 0.2, enemyHp: 70, nSlots: 14,
+  { name: "Dragon's Throne", theme: 4, strat: 'emperor', ai: 0.5, enemyHp: 15, nSlots: 14,
     paths: [[[560, 75], [330, 75], [330, 185], [100, 185], [100, 420], [480, 420], [480, 560], [55, 560]],
             [[560, 185], [330, 185], [100, 185], [100, 420], [480, 420], [480, 560], [55, 560]],
             [[560, 300], [330, 300], [330, 185], [100, 185], [100, 420], [480, 420], [480, 560], [55, 560]]] },
+  // ---- Chapter 2 (ordered easiest to hardest by measured win rate)
+  { name: "Rimegate", theme: 3, strat: 'shadow', cmd: "Whiteout Stalker", ai: 0.3, enemyHp: 15, nSlots: 12,
+    paths: [[[560,560],[550,560],[550,440],[430,440],[430,320],[550,320],[550,200],[430,200],[430,80],[310,80],[310,320],[190,320],[190,200],[70,200],[70,320],[55,320]]] },
+  { name: "Frostfang Pass", theme: 3, strat: 'swarm', cmd: "Snow Goblin King", ai: 0.35, enemyHp: 20, nSlots: 12,
+    paths: [[[560,80],[430,80],[430,200],[310,200],[310,320],[550,320],[550,440],[430,440],[430,560],[310,560],[310,440],[190,440],[190,560],[55,560]]] },
+  { name: "Whitewater Ford", theme: 3, strat: 'stone', cmd: "Ice Matron", ai: 0.35, enemyHp: 30, nSlots: 14,
+    paths: [[[560,560],[310,560],[310,440],[430,440],[430,320],[310,320],[310,200],[190,200],[190,80],[70,80],[70,320],[55,320]],[[560,80],[550,80],[550,200],[430,200],[430,80],[310,80],[310,200],[190,200],[190,80],[70,80],[70,320],[55,320]],[[560,320],[550,320],[550,440],[430,440],[430,320],[310,320],[310,200],[190,200],[190,80],[70,80],[70,320],[55,320]]] },
+  { name: "Glacier Steps", theme: 3, strat: 'beast', cmd: "Wolf Rider Khan", ai: 0.4, enemyHp: 30, nSlots: 13,
+    paths: [[[560,320],[430,320],[430,200],[310,200],[310,80],[190,80],[190,320],[310,320],[310,440],[190,440],[190,560],[55,560]],[[560,560],[550,560],[550,440],[430,440],[430,560],[310,560],[310,440],[190,440],[190,560],[55,560]]] },
+  { name: "Icemoor", theme: 3, strat: 'strategist', cmd: "Frost Oracle", ai: 0.45, enemyHp: 30, nSlots: 13,
+    paths: [[[560,320],[430,320],[430,80],[310,80],[310,200],[190,200],[190,320],[310,320],[310,440],[190,440],[190,560],[55,560]],[[560,560],[550,560],[550,440],[430,440],[430,560],[310,560],[310,440],[190,440],[190,560],[55,560]]] },
+  { name: "Snowdrift Hollow", theme: 3, strat: 'ironclad', cmd: "Glacier Marshal", ai: 0.45, enemyHp: 30, nSlots: 12,
+    paths: [[[560,80],[430,80],[430,200],[310,200],[310,320],[550,320],[550,440],[430,440],[430,560],[310,560],[310,440],[190,440],[190,320],[55,320]]] },
+  { name: "Wolfden Ridge", theme: 3, strat: 'balanced', cmd: "Frost Warden", ai: 0.5, enemyHp: 30, nSlots: 13,
+    paths: [[[560,80],[430,80],[430,200],[550,200],[550,320],[430,320],[430,440],[310,440],[310,200],[190,200],[190,320],[55,320]],[[560,440],[550,440],[550,560],[190,560],[190,440],[310,440],[310,200],[190,200],[190,320],[55,320]]] },
+  { name: "Frozen Falls", theme: 3, strat: 'skyborne', cmd: "Blizzard Queen", ai: 0.55, enemyHp: 30, nSlots: 12,
+    paths: [[[560,560],[550,560],[550,440],[430,440],[430,560],[310,560],[310,440],[190,440],[190,320],[310,320],[310,200],[190,200],[190,80],[70,80],[70,320],[55,320]]] },
+  { name: "Howling Peaks", theme: 3, strat: 'warlord', cmd: "Storm Warlord", ai: 0.55, enemyHp: 30, nSlots: 12,
+    paths: [[[560,320],[430,320],[430,200],[550,200],[550,80],[310,80],[310,200],[190,200],[190,320],[310,320],[310,440],[190,440],[190,560],[55,560]]] },
+  { name: "Winterhold Keep", theme: 3, strat: 'emperor', cmd: "Frost Wyrm Emperor", ai: 0.6, enemyHp: 30, nSlots: 13,
+    paths: [[[560,80],[550,80],[550,200],[430,200],[430,80],[310,80],[310,200],[190,200],[190,320],[310,320],[310,440],[190,440],[190,560],[55,560]],[[560,560],[430,560],[430,440],[550,440],[550,320],[430,320],[430,80],[310,80],[310,200],[190,200],[190,320],[310,320],[310,440],[190,440],[190,560],[55,560]]] },
+  // ---- Chapter 3 (ordered easiest to hardest by measured win rate)
+  { name: "Cinder Road", theme: 2, strat: 'swarm', cmd: "Ember Swarm Lord", ai: 0.4, enemyHp: 45, nSlots: 12,
+    paths: [[[560,320],[550,320],[550,440],[430,440],[430,560],[310,560],[310,440],[190,440],[190,320],[310,320],[310,200],[190,200],[190,80],[70,80],[70,320],[55,320]]] },
+  { name: "Smoke Hollow", theme: 2, strat: 'dragonlord', cmd: "Ash Dragon Lord", ai: 0.45, enemyHp: 30, nSlots: 13,
+    paths: [[[560,560],[430,560],[430,440],[310,440],[310,320],[430,320],[430,200],[310,200],[310,80],[190,80],[190,200],[70,200],[70,320],[55,320]],[[560,200],[550,200],[550,80],[430,80],[430,200],[310,200],[310,80],[190,80],[190,200],[70,200],[70,320],[55,320]]] },
+  { name: "Charred Bridge", theme: 2, strat: 'emperor', cmd: "Cinder Emperor", ai: 0.45, enemyHp: 30, nSlots: 13,
+    paths: [[[560,320],[550,320],[550,200],[430,200],[430,80],[310,80],[310,200],[190,200],[190,320],[310,320],[310,440],[190,440],[190,560],[55,560]],[[560,560],[550,560],[550,440],[430,440],[430,560],[310,560],[310,440],[190,440],[190,560],[55,560]]] },
+  { name: "Ember Fields", theme: 2, strat: 'wyrm', cmd: "Wyrm Mother", ai: 0.5, enemyHp: 30, nSlots: 14,
+    paths: [[[560,80],[430,80],[430,320],[310,320],[310,200],[190,200],[190,440],[310,440],[310,560],[55,560]],[[560,560],[430,560],[430,440],[550,440],[550,320],[310,320],[310,200],[190,200],[190,440],[310,440],[310,560],[55,560]],[[560,320],[550,320],[550,200],[430,200],[430,320],[310,320],[310,200],[190,200],[190,440],[310,440],[310,560],[55,560]]] },
+  { name: "Sulfur Springs", theme: 2, strat: 'stone', cmd: "Obsidian Caller", ai: 0.55, enemyHp: 30, nSlots: 14,
+    paths: [[[560,80],[430,80],[430,200],[310,200],[310,320],[430,320],[430,560],[310,560],[310,440],[190,440],[190,560],[55,560]],[[560,560],[550,560],[550,440],[430,440],[430,560],[310,560],[310,440],[190,440],[190,560],[55,560]],[[560,320],[550,320],[550,200],[310,200],[310,320],[430,320],[430,560],[310,560],[310,440],[190,440],[190,560],[55,560]]] },
+  { name: "Blackrock Gorge", theme: 2, strat: 'raider', cmd: "Cinder Raider", ai: 0.55, enemyHp: 30, nSlots: 13,
+    paths: [[[560,80],[430,80],[430,200],[310,200],[310,320],[430,320],[430,440],[310,440],[310,560],[190,560],[190,440],[55,440]],[[560,440],[550,440],[550,560],[430,560],[430,440],[310,440],[310,560],[190,560],[190,440],[55,440]]] },
+  { name: "Ashfall Ruins", theme: 2, strat: 'balanced', cmd: "Ash Warden", ai: 0.6, enemyHp: 30, nSlots: 12,
+    paths: [[[560,560],[550,560],[550,440],[430,440],[430,560],[310,560],[310,440],[190,440],[190,320],[310,320],[310,80],[190,80],[190,200],[70,200],[70,320],[55,320]]] },
+  { name: "Obsidian Steps", theme: 2, strat: 'siege', cmd: "Smoke Siege Master", ai: 0.65, enemyHp: 30, nSlots: 12,
+    paths: [[[560,560],[550,560],[550,440],[430,440],[430,560],[310,560],[310,320],[430,320],[430,200],[310,200],[310,80],[190,80],[190,200],[70,200],[70,320],[55,320]]] },
+  { name: "Molten Ford", theme: 2, strat: 'shadow', cmd: "Smoke Assassin", ai: 0.65, enemyHp: 30, nSlots: 13,
+    paths: [[[560,560],[430,560],[430,440],[550,440],[550,320],[430,320],[430,200],[310,200],[310,440],[190,440],[190,320],[55,320]],[[560,200],[550,200],[550,80],[190,80],[190,200],[310,200],[310,440],[190,440],[190,320],[55,320]]] },
+  { name: "Pyre Citadel", theme: 2, strat: 'warlord', cmd: "Magma Warlord", ai: 0.7, enemyHp: 30, nSlots: 12,
+    paths: [[[560,440],[430,440],[430,320],[550,320],[550,200],[430,200],[430,80],[310,80],[310,200],[190,200],[190,320],[310,320],[310,440],[55,440]]] },
+  // ---- Chapter 4 (ordered easiest to hardest by measured win rate)
+  { name: "Thornwood Edge", theme: 1, strat: 'wyrm', cmd: "Shadow Wyrm", ai: 0.5, enemyHp: 30, nSlots: 13,
+    paths: [[[560,560],[430,560],[430,440],[550,440],[550,320],[430,320],[430,200],[310,200],[310,320],[190,320],[190,200],[70,200],[70,320],[55,320]],[[560,200],[550,200],[550,80],[430,80],[430,200],[310,200],[310,320],[190,320],[190,200],[70,200],[70,320],[55,320]]] },
+  { name: "Mistfen", theme: 1, strat: 'siege', cmd: "Root Siege Master", ai: 0.55, enemyHp: 30, nSlots: 14,
+    paths: [[[560,320],[430,320],[430,200],[190,200],[190,320],[310,320],[310,560],[190,560],[190,440],[55,440]],[[560,560],[550,560],[550,440],[430,440],[430,560],[190,560],[190,440],[55,440]],[[560,80],[550,80],[550,200],[190,200],[190,320],[310,320],[310,560],[190,560],[190,440],[55,440]]] },
+  { name: "Hollow Oak", theme: 1, strat: 'shadow', cmd: "Night Stalker", ai: 0.55, enemyHp: 30, nSlots: 12,
+    paths: [[[560,200],[550,200],[550,80],[430,80],[430,200],[310,200],[310,320],[430,320],[430,560],[310,560],[310,440],[190,440],[190,320],[55,320]]] },
+  { name: "Wraithmoor", theme: 1, strat: 'ironclad', cmd: "Thorn Marshal", ai: 0.6, enemyHp: 30, nSlots: 12,
+    paths: [[[560,80],[310,80],[310,200],[430,200],[430,320],[550,320],[550,440],[430,440],[430,560],[310,560],[310,440],[190,440],[190,560],[55,560]]] },
+  { name: "Briar Maze", theme: 1, strat: 'strategist', cmd: "Grove Strategist", ai: 0.65, enemyHp: 30, nSlots: 12,
+    paths: [[[560,320],[430,320],[430,200],[310,200],[310,80],[70,80],[70,200],[190,200],[190,320],[310,320],[310,440],[190,440],[190,560],[55,560]]] },
+  { name: "Moonlit Glade", theme: 1, strat: 'stone', cmd: "Moss Golem Lord", ai: 0.65, enemyHp: 30, nSlots: 13,
+    paths: [[[560,80],[430,80],[430,200],[310,200],[310,80],[190,80],[190,320],[310,320],[310,440],[190,440],[190,560],[55,560]],[[560,560],[430,560],[430,440],[550,440],[550,320],[430,320],[430,200],[310,200],[310,80],[190,80],[190,320],[310,320],[310,440],[190,440],[190,560],[55,560]]] },
+  { name: "Witchroot", theme: 1, strat: 'skyborne', cmd: "Owl Sky Warden", ai: 0.7, enemyHp: 30, nSlots: 12,
+    paths: [[[560,320],[550,320],[550,560],[430,560],[430,440],[310,440],[310,320],[430,320],[430,200],[310,200],[310,80],[190,80],[190,200],[70,200],[70,320],[55,320]]] },
+  { name: "Raven Hollow", theme: 1, strat: 'raider', cmd: "Briar Raider", ai: 0.75, enemyHp: 30, nSlots: 13,
+    paths: [[[560,80],[430,80],[430,200],[310,200],[310,320],[430,320],[430,440],[310,440],[310,560],[190,560],[190,320],[55,320]],[[560,440],[550,440],[550,560],[430,560],[430,440],[310,440],[310,560],[190,560],[190,320],[55,320]]] },
+  { name: "Gloomwater", theme: 1, strat: 'beast', cmd: "Wild Hunt Lord", ai: 0.75, enemyHp: 30, nSlots: 14,
+    paths: [[[560,320],[550,320],[550,440],[430,440],[430,320],[310,320],[310,200],[190,200],[190,440],[310,440],[310,560],[55,560]],[[560,80],[550,80],[550,200],[430,200],[430,80],[310,80],[310,200],[190,200],[190,440],[310,440],[310,560],[55,560]],[[560,560],[430,560],[430,320],[310,320],[310,200],[190,200],[190,440],[310,440],[310,560],[55,560]]] },
+  { name: "Shadowheart Grove", theme: 1, strat: 'swarm', cmd: "Bat Queen", ai: 0.8, enemyHp: 30, nSlots: 13,
+    paths: [[[560,80],[430,80],[430,200],[550,200],[550,320],[430,320],[430,560],[310,560],[310,440],[190,440],[190,320],[55,320]],[[560,560],[550,560],[550,440],[430,440],[430,560],[310,560],[310,440],[190,440],[190,320],[55,320]]] },
+  // ---- Chapter 5 (ordered easiest to hardest by measured win rate)
+  { name: "Scorched Gate", theme: 4, strat: 'warlord', cmd: "Lava Warlord", ai: 0.6, enemyHp: 35, nSlots: 14,
+    paths: [[[560,320],[430,320],[430,560],[190,560],[190,440],[310,440],[310,320],[190,320],[190,200],[70,200],[70,320],[55,320]],[[560,80],[550,80],[550,200],[430,200],[430,80],[310,80],[310,200],[70,200],[70,320],[55,320]],[[560,560],[550,560],[550,440],[430,440],[430,560],[190,560],[190,440],[310,440],[310,320],[190,320],[190,200],[70,200],[70,320],[55,320]]] },
+  { name: "Wyrm's Rest", theme: 4, strat: 'stone', cmd: "Basalt Caller", ai: 0.65, enemyHp: 30, nSlots: 13,
+    paths: [[[560,560],[430,560],[430,440],[550,440],[550,320],[430,320],[430,200],[310,200],[310,320],[190,320],[190,440],[55,440]],[[560,80],[190,80],[190,200],[70,200],[70,320],[190,320],[190,440],[55,440]]] },
+  { name: "Lava Steps", theme: 4, strat: 'wyrm', cmd: "Wyrm Queen", ai: 0.65, enemyHp: 30, nSlots: 13,
+    paths: [[[560,80],[430,80],[430,200],[550,200],[550,440],[430,440],[430,320],[310,320],[310,440],[190,440],[190,560],[55,560]],[[560,560],[430,560],[430,320],[310,320],[310,440],[190,440],[190,560],[55,560]]] },
+  { name: "Dragonbone Field", theme: 4, strat: 'dragonlord', cmd: "Drake Lord", ai: 0.7, enemyHp: 30, nSlots: 13,
+    paths: [[[560,560],[430,560],[430,440],[310,440],[310,320],[430,320],[430,200],[190,200],[190,80],[70,80],[70,320],[55,320]],[[560,200],[550,200],[550,80],[430,80],[430,200],[190,200],[190,80],[70,80],[70,320],[55,320]]] },
+  { name: "Ember Throne Road", theme: 4, strat: 'strategist', cmd: "Dragon Sage", ai: 0.75, enemyHp: 30, nSlots: 14,
+    paths: [[[560,320],[430,320],[430,440],[310,440],[310,320],[190,320],[190,200],[310,200],[310,80],[70,80],[70,320],[55,320]],[[560,80],[550,80],[550,200],[430,200],[430,80],[70,80],[70,320],[55,320]],[[560,560],[190,560],[190,440],[310,440],[310,320],[190,320],[190,200],[310,200],[310,80],[70,80],[70,320],[55,320]]] },
+  { name: "Magma Falls", theme: 4, strat: 'shadow', cmd: "Ash Shade", ai: 0.75, enemyHp: 30, nSlots: 13,
+    paths: [[[560,80],[430,80],[430,200],[310,200],[310,320],[430,320],[430,560],[310,560],[310,440],[190,440],[190,320],[55,320]],[[560,320],[550,320],[550,200],[310,200],[310,320],[430,320],[430,560],[310,560],[310,440],[190,440],[190,320],[55,320]]] },
+  { name: "Scale Ridge", theme: 4, strat: 'emperor', cmd: "Dragon God-King", ai: 0.8, enemyHp: 30, nSlots: 14,
+    paths: [[[560,560],[310,560],[310,440],[430,440],[430,320],[310,320],[310,80],[190,80],[190,200],[70,200],[70,320],[55,320]],[[560,80],[430,80],[430,200],[550,200],[550,320],[310,320],[310,80],[190,80],[190,200],[70,200],[70,320],[55,320]],[[560,320],[550,320],[550,440],[430,440],[430,320],[310,320],[310,80],[190,80],[190,200],[70,200],[70,320],[55,320]]] },
+  { name: "Burning Spire", theme: 4, strat: 'skyborne', cmd: "Phoenix Warden", ai: 0.85, enemyHp: 30, nSlots: 14,
+    paths: [[[560,320],[430,320],[430,440],[190,440],[190,320],[310,320],[310,200],[190,200],[190,80],[70,80],[70,320],[55,320]],[[560,80],[550,80],[550,200],[430,200],[430,80],[310,80],[310,200],[190,200],[190,80],[70,80],[70,320],[55,320]],[[560,560],[550,560],[550,440],[190,440],[190,320],[310,320],[310,200],[190,200],[190,80],[70,80],[70,320],[55,320]]] },
+  { name: "Dragonfire Keep", theme: 4, strat: 'beast', cmd: "Hellhound Rider", ai: 0.85, enemyHp: 30, nSlots: 12,
+    paths: [[[560,80],[310,80],[310,200],[430,200],[430,320],[550,320],[550,440],[430,440],[430,560],[310,560],[310,440],[190,440],[190,320],[55,320]]] },
+  { name: "The Wyrm Throne", theme: 4, strat: 'siege', cmd: "Inferno Siege Master", ai: 0.9, enemyHp: 30, nSlots: 12,
+    paths: [[[560,80],[430,80],[430,200],[310,200],[310,80],[70,80],[70,200],[190,200],[190,320],[310,320],[310,440],[190,440],[190,560],[55,560]]] },
 ];
 
 // ---------------------------------------------------------------- META PROGRESSION (Armory, Gold Ingots)
@@ -139,9 +249,9 @@ const META = {
     { id: 'skill.knight', cost: 30 }, { id: 'skill.rogue', cost: 30 }, { id: 'skill.bats', cost: 30 },
     { id: 'skill.cavalry', cost: 40, req: 'grunt.cavalry' }, { id: 'skill.gargoyle', cost: 40, req: 'grunt.gargoyle' }, { id: 'skill.dragon', cost: 60, req: 'grunt.dragon' },
   ],
-  winReward: st => 15 + 5 * (st + 1),      // Gold Ingots for a win (stage index 0-9 → 20..65)
+  winReward: st => 15 + 5 * (st % 10 + 1) + 10 * Math.floor(st / 10),   // Gold Ingots for a win (chapter 1: 20..65, +10 per chapter)
   firstClearMult: 2,                        // first win on a stage pays double
-  lossReward: st => 4 + st,                 // consolation for a loss
+  lossReward: st => 4 + st % 10 + 2 * Math.floor(st / 10),   // consolation for a loss
   // what each stage's enemy commander may use (cumulative), roughly the pace a player unlocks things
   enemyUnlocks: [
     [],
@@ -289,7 +399,7 @@ function newBattle(stageIdx, opts = {}) {
     sides: [newSide(0, st, opts.arsenal && opts.arsenal[0]), newSide(1, st, opts.arsenal && opts.arsenal[1])],
     grunts: [], projs: [], fx: [], spawnT: [0, 0], laneRR: [0, 0],
     rng: makeRng(opts.seed || ((Math.random() * 1e9) | 0)),
-    ai: opts.ai || { 1: { skill: st.ai, strat: st.strat, spend: st.spend } }, winner: null, nextId: 1, events: [],
+    ai: opts.ai || { 1: { skill: st.ai, strat: st.strat, spend: st.spend, tac: stageIdx + 1 } }, winner: null, nextId: 1, events: [],
   };
   if (!opts.evenHp && st.enemyHp) B.sides[1].hp = B.sides[1].maxHp = st.enemyHp;   // tougher enemy castles on harder stages
   startPrep(B);
@@ -301,7 +411,7 @@ function startPrep(B) {
   if (B.round > BAL.maxRounds) { const [a, b] = B.sides; endBattle(B, a.hp === b.hp ? -1 : a.hp > b.hp ? 0 : 1); return; }
   B.phase = 'prep'; B.timer = BAL.prepTime;
   const inc = BAL.income(B.round);
-  for (const s of B.sides) { s.round = B.round; s.coins += inc; s.income = inc; s.bought = []; s.leakLast = s.leakNow; s.leakNow = 0; }
+  for (const s of B.sides) { s.round = B.round; s.coins += inc; s.income = inc; s.bought = []; s.roundSummons = 0; s.execBudget = 0; s.leakLast = s.leakNow; s.leakNow = 0; }
   B.events.push({ type: 'prep', round: B.round });
   // every AI plans from the same snapshot of the opponent's towers (no peeking at this round's builds)
   B.towerSnap = B.sides.map(S => S.towers.map(t => t ? { type: t.type, invested: t.invested, mods: { ...t.mods } } : null));
@@ -311,16 +421,9 @@ function startPrep(B) {
 function startExec(B) {
   if (B.phase !== 'prep') return;
   B.phase = 'exec'; B.timer = BAL.execTime;
-  for (let i = 0; i < 2; i++) {
-    const S = B.sides[i];
-    if (!S.bought.length) {          // idle army: the enemy is paid a big bounty
-      const bonus = BAL.idlePenalty(B.round), O = B.sides[1 - i];
-      O.coins += bonus; O.idleBonus = (O.idleBonus || 0) + bonus;
-      B.events.push({ type: 'idle', side: i, bonus });
-    }
-  }
-  for (const s of B.sides) { s.lastArmy = s.bought.slice(); s.bought = []; }
-  B.spawnT = [0, 0];
+  // Reinforcements: during Execution a side may only spend the coins it held when Execution began
+  for (const s of B.sides) { s.lastArmy = s.bought.slice(); s.bought = []; s.execBudget = s.coins; }
+  B.spawnT = [0, 0]; B.aiT = 0.5;
   B.events.push({ type: 'exec', round: B.round });
 }
 
@@ -337,28 +440,40 @@ function actBuild(B, s, slot, type) {
                      target: 'first', cd: 0.3, stun: 0, invested: cost, aim: 0, flash: 0 };
   return true;
 }
+// existing towers can also be upgraded during Execution (Damage, Speed, modifiers) — no building or selling then —
+// paid only from the coins held when Execution began (shared with Reinforcements)
+const canUpgrade = B => B.phase === 'prep' || B.phase === 'exec';
+function payUpgrade(B, S, c) {
+  if (S.coins < c || (B.phase === 'exec' && S.execBudget < c)) return false;
+  S.coins -= c; if (B.phase === 'exec') S.execBudget -= c; return true;
+}
 function actTowerUp(B, s, slot, kind) {
-  const S = B.sides[s], tw = S.towers[slot]; if (!canPrep(B) || !tw) return false;
-  const c = towerUpCost(tw, kind); if (c == null || S.coins < c) return false;
-  S.coins -= c; tw[kind]++; tw.invested += c; return true;
+  const S = B.sides[s], tw = S.towers[slot]; if (!canUpgrade(B) || !tw) return false;
+  const c = towerUpCost(tw, kind); if (c == null || !payUpgrade(B, S, c)) return false;
+  tw[kind]++; tw.invested += c; return true;
 }
 function actMod(B, s, slot, m) {
-  const S = B.sides[s], tw = S.towers[slot]; if (!canPrep(B) || !tw) return false;
-  const c = modCost(tw, m, S); if (c == null || S.coins < c) return false;
-  S.coins -= c; tw.mods[m]++; tw.invested += c; return true;
+  const S = B.sides[s], tw = S.towers[slot]; if (!canUpgrade(B) || !tw) return false;
+  const c = modCost(tw, m, S); if (c == null || !payUpgrade(B, S, c)) return false;
+  tw.mods[m]++; tw.invested += c; return true;
 }
 function actTarget(B, s, slot, mode) { const tw = B.sides[s].towers[slot]; if (!tw) return false; tw.target = mode; return true; }
 function actSell(B, s, slot) {
   const S = B.sides[s], tw = S.towers[slot]; if (!canPrep(B) || !tw) return false;
   S.coins += Math.floor(tw.invested * BAL.sellRefund); S.towers[slot] = null; return true;
 }
+// Reinforcements: summoning is also open during Execution until BAL.reinforceCutoff seconds are left
+const canReinforce = B => B.phase === 'exec' && B.timer > BAL.reinforceCutoff;
 function actSummon(B, s, type) {
-  const S = B.sides[s], cost = summonCost(S, type);
-  if (!canPrep(B) || gruntLocked(B, type, s) || S.coins < cost) return false;
-  S.coins -= cost;
+  const S = B.sides[s], cost = summonCost(S, type), ex = B.phase === 'exec';
+  if (!(canPrep(B) || canReinforce(B)) || gruntLocked(B, type, s) || S.coins < cost) return false;
+  if (ex && S.execBudget < cost) return false;          // coins earned this Execution can't be spent until next round
+  S.coins -= cost; if (ex) S.execBudget -= cost;
   const n = gruntStats(S, type).count, order = B.nextId++;
-  for (let i = 0; i < n; i++) S.line.push({ type, order, fresh: true, cost, bounty: i === 0 ? Math.round(cost * BAL.summonBounty) : 0 });
-  S.bought.push(type);
+  // joins the back of the waiting line (spawns at once if the line is empty); Execution summons can't be cancelled
+  for (let i = 0; i < n; i++) S.line.push({ type, order, fresh: !ex, cost, bounty: i === 0 ? Math.round(cost * BAL.summonBounty) : 0 });
+  if (ex) S.lastArmy.push(type); else S.bought.push(type);
+  S.roundSummons = (S.roundSummons || 0) + 1;
   return true;
 }
 // cancel the most recent purchase of a type made this prep (full refund)
@@ -368,6 +483,7 @@ function actUnsummon(B, s, order) {
   S.line = S.line.filter(u => u.order !== order);
   S.coins += units[0].cost;
   const i = S.bought.lastIndexOf(units[0].type); if (i >= 0) S.bought.splice(i, 1);
+  S.roundSummons = Math.max(0, (S.roundSummons || 0) - 1);
   return true;
 }
 function actGruntUp(B, s, type, kind) {
@@ -385,6 +501,8 @@ function step(B, dt) {
 
   // ---- EXECUTION ----
   B.timer -= dt;
+  B.aiT -= dt;
+  if (B.aiT <= 0) { B.aiT = 1; for (const k in B.ai) { aiShoreUp(B, +k); aiReinforce(B, +k); } }
   for (let s = 0; s < 2; s++) spawnTick(B, s, dt);
   for (const g of B.grunts) if (g.alive) gruntTick(B, g, dt);
   if (B.phase === 'over') return;
@@ -397,6 +515,12 @@ function step(B, dt) {
     // freeze: grunts (with HP, statuses) and unspawned line simply persist untouched into next round
     B.projs = [];
     for (const s of B.sides) for (const u of s.line) u.fresh = false;
+    for (let i = 0; i < 2; i++) {    // idle army: no summon all round (Preparation or Execution) pays the enemy a big bounty
+      if (B.sides[i].roundSummons) continue;
+      const bonus = BAL.idlePenalty(B.round), O = B.sides[1 - i];
+      O.coins += bonus; O.idleBonus = (O.idleBonus || 0) + bonus;
+      B.events.push({ type: 'idle', side: i, bonus });
+    }
     B.events.push({ type: 'execEnd', frozen: B.grunts.length + B.sides[0].line.length + B.sides[1].line.length });
     startPrep(B);
   }
@@ -578,6 +702,8 @@ function damage(B, g, amt, s, dot, pierce) {
 function ageFx(B, dt) { for (const f of B.fx) f.t += dt; B.fx = B.fx.filter(f => f.t < f.life); }
 
 // ---------------------------------------------------------------- ENEMY AI
+// commander tactic n is on when cfg.tac (the stage number) has reached it; cfg.tacOff lists tactics switched off (testing)
+const hasTac = (cfg, n) => !!cfg && (cfg.tac || 0) >= n && !(cfg.tacOff && cfg.tacOff.includes(n));
 function aiPlan(B, s) {
   const cfg = B.ai[s], skill = cfg.skill, rng = B.rng;
   const me = B.sides[s], op = B.sides[1 - s], r = B.round;
@@ -602,6 +728,13 @@ function aiPlan(B, s) {
   const strat = STRATS[cfg.strat || 'balanced'];
   if (cfg.offShare != null) share = cfg.offShare;
   else { share = strat.off(r) + (share - 0.5) * 0.6; share += (rng() - 0.5) * 0.3 * (1.2 - skill); }
+  // TACTICS (unlock as the campaign goes on; cfg.tac = stage number for enemy commanders)
+  // tactic 3+: go for the kill when the opponent's castle is nearly down; turtle when our own castle is about to fall
+  if (hasTac(cfg, 3)) {
+    const pressure = B.grunts.filter(g => g.map === 1 - s).reduce((a, g) => a + g.dmg, 0) + me.line.reduce((a, u) => a + GRU[u.type].dmg, 0);
+    if (op.hp <= 10 || pressure >= op.hp * 0.6) share = Math.max(share, 0.8);
+    else if (me.hp <= 8 && me.hp < op.hp) share = Math.min(share, 0.35);
+  }
   share = clamp(share, 0.15, 0.9);
 
   // weaker AIs hesitate and leave coins unspent
@@ -614,8 +747,47 @@ function aiPlan(B, s) {
   aiAttack(B, s, skill, cfg, reserve, strat, hoard);
 }
 
+// tactic 6+: shore up — when your grunts are past 75% of its path, spend up to 20% of its usable coins upgrading the towers that can hit them
+function aiShoreUp(B, s) {
+  const cfg = B.ai[s], me = B.sides[s];
+  if (!hasTac(cfg, 6) || B.phase !== 'exec' || cfg.noArmy) return;
+  const strat = STRATS[cfg.strat || 'balanced'];
+  if (strat.pulse || strat.saveFor) return;                          // hoarding commanders keep their savings for the big push
+  const deep = B.grunts.filter(g => g.map === s && g.alive && g.prog > 0.75);
+  if (!deep.length) return;
+  const hits = tw => deep.filter(g => (g.fly ? TOW[tw.type].air : TOW[tw.type].ground) && dist(g, tw) <= towerStats(tw).range + 40).length;
+  const towers = me.towers.filter(tw => tw && hits(tw)).sort((a, b) => hits(b) - hits(a));
+  let spend = me.execBudget * 0.2;
+  for (const tw of towers) for (const k of tw.dmg <= tw.spd ? ['dmg', 'spd'] : ['spd', 'dmg']) {
+    const c = towerUpCost(tw, k);
+    if (c != null && c <= spend && actTowerUp(B, s, tw.slot, k)) spend -= c;
+  }
+}
+
+// tactic 4+: Reinforcements — when its attack is breaking through, spend up to 30% of its usable coins on its lead grunt type
+function aiReinforce(B, s) {
+  const cfg = B.ai[s], me = B.sides[s];
+  if (!hasTac(cfg, 4) || !canReinforce(B) || cfg.noArmy || cfg.token) return;
+  const strat = STRATS[cfg.strat || 'balanced'];
+  if (strat.pulse || strat.saveFor) return;                          // hoarding commanders keep their savings for the big push
+  const op = B.sides[1 - s], deep = B.grunts.filter(g => g.owner === s && g.map === 1 - s && g.prog > 0.7);
+  if (!deep.length || deep.reduce((a, g) => a + g.dmg, 0) * 2 < Math.min(op.hp, 6)) return;   // only press a breakthrough
+  const pref = typeof strat.units === 'function' ? strat.units(B.round) : strat.units;
+  const ok = t => !gruntLocked(B, t, s);
+  let lead = cfg.core && cfg.core.find(ok);
+  if (!lead && pref) lead = Object.keys(pref).filter(ok).sort((a, b) => pref[b] - pref[a])[0];
+  if (!lead) lead = 'knight';
+  let spend = me.execBudget * 0.3;
+  for (let g = 0; g < 30; g++) {
+    const t = summonCost(me, lead) <= Math.min(spend, me.execBudget) ? lead : GRUNT_TYPES.filter(ok).sort((a, b) => summonCost(me, a) - summonCost(me, b)).find(x => summonCost(me, x) <= Math.min(spend, me.execBudget));
+    if (!t) break;
+    const c = summonCost(me, t); if (!actSummon(B, s, t)) break; spend -= c;
+  }
+}
+
 function aiDefend(B, s, budget, airFrac, skill, strat = STRATS.balanced) {
   const me = B.sides[s], map = B.maps[s], rng = B.rng, r = B.round;
+  const cfgT = B.ai[s];
   let spent = 0, guard = 60;
   const order = map.slots.map((_, i) => i).sort((a, b) => map.cover[b] - map.cover[a]);
   while (guard-- > 0) {
@@ -645,7 +817,7 @@ function aiDefend(B, s, budget, airFrac, skill, strat = STRATS.balanced) {
       const pref = { archer: ['multi', 'poison', 'slow'], catapult: ['area', 'stun', 'poison'], mage: ['bounce', 'stun', 'slow'] }[tw.type];
       for (const m of MOD_TYPES) {
         const c = modCost(tw, m, me); if (c == null) continue;
-        const pi = pref.indexOf(m), w = pi >= 0 ? (1.3 - pi * 0.3) * (0.4 + skill) : 0.15;
+        const pi = pref.indexOf(m), w = pi >= 0 ? (hasTac(cfgT, 7) ? [2.6, 1.6, 0.3][pi] : 1.3 - pi * 0.3) * (0.4 + skill) : 0.15;   // tactic 7+: commits to the strongest modifiers
         opts.push({ cost: c, w: rel * w / (1 + tw.mods[m]), run: () => actMod(B, s, tw.slot, m) });
       }
     }
@@ -692,7 +864,7 @@ function aiAttack(B, s, skill, cfg, reserve = 0, strat = STRATS.balanced, hoard 
   // waves of one type arrive as a dense push, so each round leans on one core type
   if (cfg.core) { const lead = cfg.core[rng() < 0.6 ? 0 : 1]; for (const t of GRUNT_TYPES) w[t] = t === lead ? w[t] + 3 : cfg.core.includes(t) ? w[t] * 0.3 : w[t] * 0.05; }
   // grunt upgrades from round 3
-  if (!hoard && r >= 3 && rng() < 0.35 + 0.4 * skill) {
+  if (!hoard && r >= 3 && (hasTac(cfg, 5) || rng() < 0.35 + 0.4 * skill)) {   // tactic 5+: upgrades its core army every round
     const fav = cfg.core ? cfg.core[rng() < 0.7 ? 0 : 1] : Object.keys(w).filter(k => !gruntLocked(B, k, s)).sort((a, b) => w[b] - w[a])[0];
     const kinds = strat.upg ? strat.upg : r >= 7 && me.up[fav].hp >= 2 ? ['ct', 'sp', 'hp'] : ['hp', 'sp'];
     for (const k of kinds) { const c = gruntUpCost(me, fav, k); if (c != null && c <= me.coins * 0.45) { actGruntUp(B, s, fav, k); break; } }
@@ -710,4 +882,4 @@ function aiAttack(B, s, skill, cfg, reserve = 0, strat = STRATS.balanced, hoard 
   if (!me.bought.length) { const cheap = GRUNT_TYPES.filter(t => !gruntLocked(B, t, s)).sort((a, b) => summonCost(me, a) - summonCost(me, b))[0]; actSummon(B, s, cheap); }
 }
 
-if (typeof module !== 'undefined') module.exports = { META, makeArsenal, enemyArsenal, ALL_ITEMS, STRATS, BAL, STAGES, TOW, GRU, DW, DH, newBattle, step, startExec, buildMap, distToSeg, towerValue, actSummon, actBuild, actMod };
+if (typeof module !== 'undefined') module.exports = { CHAPTERS, cmdOf, stageLabel, canReinforce, canUpgrade, actTowerUp, actMod, META, makeArsenal, enemyArsenal, ALL_ITEMS, STRATS, BAL, STAGES, TOW, GRU, DW, DH, newBattle, step, startExec, buildMap, distToSeg, towerValue, actSummon, actBuild, actMod };
